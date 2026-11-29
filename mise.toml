@@ -16,15 +16,16 @@ run = "uv pip install -r requirements-dev.txt"
 
 [tasks.sample]
 description = "サンプルCSVをコピーする（同名のファイルがあれば上書きしない）"
+# Windows でも動くよう Python で実行する
+shell = "python -c"
 run = '''
-for f in sample_csv/*.csv; do
-  name=$(basename "$f")
-  if [ -e "$name" ]; then
-    echo "スキップ（既にあります）: $name"
-  else
-    cp "$f" "$name" && echo "コピーしました: $name"
-  fi
-done
+import pathlib, shutil
+for src in sorted(pathlib.Path("sample_csv").glob("*.csv")):
+    if pathlib.Path(src.name).exists():
+        print(f"スキップ（既にあります）: {src.name}")
+    else:
+        shutil.copy(src, src.name)
+        print(f"コピーしました: {src.name}")
 '''
 
 [tasks.pdf]

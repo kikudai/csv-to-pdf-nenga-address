@@ -11,63 +11,96 @@ csvファイル（はがきデザインキット）から、年賀状宛名をpd
 ## サンプルコマンド
 ```
 # 年賀状レイアウト付きでpdf出力（pdfでレイアウト確認をしたいとき）
-python nenga_csv_to_pdf.py --layout
+mise run pdf:layout
 
 # 年賀状レイアウトなしでpdf出力（はがき宛名面印刷をするとき）
-python nenga_csv_to_pdf.py
+mise run pdf
 ```
 ## サンプル
 ![sample_nenga](https://github.com/kikudai/csv-to-pdf-nenga-address/blob/main/sample_nenga.png)
 
 ## 事前準備
-### python のインストール
-* [Python環境構築ガイド - python.jp](https://www.python.jp/install/install.html) などを参考に python をインストール
-* Python 3.12 以上が必要（3.15 で動作確認）
-* VS Code の Dev Containers を使う場合は `.devcontainer/` の設定（Python 3.15 / Debian 13 trixie）で環境を作れます
+Python は [mise](https://mise.jdx.dev/) で導入します。
+mise はプロジェクトごとに Python などのツールのバージョンを管理するツールで、
+このプロジェクトでは `mise.toml` に Python・uv・仮想環境（.venv）・実行タスクを定義しています。
 
-### コマンド実行環境構築
+### 1. mise のインストール
+OS に合わせてインストールします（詳しくは [公式の手順](https://mise.jdx.dev/getting-started.html)）。
+
+```
+# Linux / macOS（~/.local/bin/mise にインストールされる）
+curl https://mise.run | sh
+
+# macOS（Homebrew を使う場合）
+brew install mise
+
+# Windows（winget を使う場合）
+winget install jdx.mise
+```
+
+### 2. シェルで mise を有効にする
+使っているシェルの設定ファイルに追記し、ターミナルを開き直します。
+有効にすると、このプロジェクトのディレクトリに入ったときに Python と仮想環境が自動で使われます。
+
+```
+# bash
+echo 'eval "$(~/.local/bin/mise activate bash)"' >> ~/.bashrc
+
+# zsh
+echo 'eval "$(~/.local/bin/mise activate zsh)"' >> ~/.zshrc
+
+# fish
+echo '~/.local/bin/mise activate fish | source' >> ~/.config/fish/config.fish
+```
+
+Windows（PowerShell）の場合は、`notepad $PROFILE` で開いたファイルに次の1行を追記します。
+```
+(&mise activate pwsh) | Out-String | Invoke-Expression
+```
+
+Homebrew・winget でインストールした場合は、`~/.local/bin/mise` を `mise` に読み替えてください。
+インストールできたかは次のコマンドで確認できます。
+```
+mise --version
+mise doctor
+```
+
+### 3. Python のインストール
 ```
 git clone https://github.com/kikudai/csv-to-pdf-nenga-address.git
 cd csv-to-pdf-nenga-address
 
-# ライブラリインストール
-pip install -r requirements.txt
+mise trust       # mise.toml を信頼する（初回のみ）
+mise install     # mise.toml に書かれた Python（3.12）と uv をインストール
+
+python --version # Python 3.12.x と表示されればOK
 ```
 
-### mise で実行する場合
-[mise](https://mise.jdx.dev/) を使うと、Python・uv・仮想環境（.venv）の準備からPDF作成までをタスクで実行できます。
-ライブラリは PDF 作成・テストの前に自動でインストールされます。
-```
-mise trust       # 初回のみ（mise.toml を信頼する）
-mise install     # 初回のみ（Python と uv を入れる）
+* Python 3.12 以上で動作します。別のバージョンを使う場合は `mise.toml` の `python = "3.12"` を変更してください（例：`"3.15"`）
+* ライブラリは、PDF作成・テストの前に仮想環境（.venv）へ自動でインストールされます。手動で入れる場合は `mise run install`
+* VS Code の Dev Containers を使う場合は `.devcontainer/` の設定（Python 3.15 / Debian 13 trixie）でも環境を作れます
 
-mise run sample      # サンプルcsvをコピー（同名ファイルがあれば上書きしない）
-mise run pdf:layout  # レイアウト付きでpdf出力（確認用）
-mise run pdf         # レイアウトなしでpdf出力（はがき印刷用）
-mise run test        # テスト実行
-
-mise tasks       # タスク一覧
-```
-
-### コマンド実行
-owner_info.csv、address_list を nenga_csv_to_pdf.py と同じディレクトリ配下においてコマンド実行する。
+## コマンド実行
+owner_info.csv、address_list.csv を nenga_csv_to_pdf.py と同じディレクトリ配下においてコマンド実行する。
 address_list.csv は、はがきデザインキットから書き出したcsvファイルのことです。
 owner_info.csv はサンプルcsvを参考に自身の住所・氏名の csv を作成してください。
 ```
-# まずはサンプルcsvファイルをコピー
-cp ./sample_csv/*.csv ./
+# まずはサンプルcsvファイルをコピー（同名ファイルがあれば上書きしない）
+mise run sample
 
 # コマンド実行後、address.pdf が作成される
-python nenga_csv_to_pdf.py --layout
+mise run pdf:layout  # レイアウト付き（確認用）
+mise run pdf         # レイアウトなし（はがき印刷用）
+
+# タスク一覧
+mise tasks
 ```
+
+mise をシェルで有効にしていれば、`python nenga_csv_to_pdf.py --layout` のように直接実行することもできます。
 
 ## テスト
 ```
-# 開発用ライブラリ（pytest）のインストール
-pip install -r requirements-dev.txt
-
-# テスト実行
-python -m pytest
+mise run test    # 開発用ライブラリ（pytest）のインストールとテスト実行
 ```
 
 ## 注意事項
