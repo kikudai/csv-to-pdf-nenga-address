@@ -1,16 +1,272 @@
+import re
+import shutil
+
+import pandas as pd
 import pytest
+from reportlab.lib.units import cm
+
+import nenga_csv_to_pdf as target
 
 
-class TestNengaPdf():
-    """NengaPdfクラスのテスト"""
+def count_pdf_pages(path) -> int:
+    with open(path, 'rb') as f:
+        return len(re.findall(rb'/Type /Page[^s]', f.read()))
+
+
+class TestNormalizeZipcode:
+    """郵便番号の整形"""
 
     @pytest.mark.parametrize(
-        'test_zipcode',
-        ['191-0053','1-910053','1910053-']
+        'zipcode',
+        ['191-0053', '1-910053', '1910053-', '1910053', ' 191-0053 ',
+         '１９１－００５３']
     )
-    def test_draw_zipcode_1(self, test_zipcode):
-        """郵便番号からハイフンを取り除く"""
-        # （前提）特になし
-        # （いつ）文字列中に半角ハイフンが含まれていたら半角ハイフンのみを除外
-        # （結果）半角ハイフン除外
-        test_zipcode == '1910053'
+    def test_数字以外を除いて半角数字にする(self, zipcode):
+        assert target.normalize_zipcode(zipcode) == '1910053'
+
+    def test_先頭の0を残す(self):
+        assert target.normalize_zipcode('012-3456') == '0123456'
+
+    @pytest.mark.parametrize('zipcode', ['', '   ', '-'])
+    def test_数字が無いときは空文字(self, zipcode):
+        assert target.normalize_zipcode(zipcode) == ''
+
+
+class TestEditAddress:
+    """住所の改行"""
+
+    def test_16文字以内なら1行(self):
+        assert target.edit_address(['東京都', '台東区', '1-1']) == ['東京都台東区1-1']
+
+    def test_16文字を超える要素の前で改行する(self):
+        result = target.edit_address(
+            ['大阪府', '大阪市', 'なんとか町一丁目100-1-123', 'ENGLISH建物名'])
+        assert result == ['大阪府大阪市', 'なんとか町一丁目100-1-123', 'ENGLISH建物名']
+
+    def test_先頭の要素が16文字を超えても空行を作らない(self):
+        assert target.edit_address(['あ' * 20, '建物']) == ['あ' * 20, '建物']
+
+    def test_要素の途中では改行しない(self):
+        result = target.edit_address(['東京都', 'い' * 17, '建物'])
+        assert result == ['東京都', 'い' * 17, '建物']
+
+    def test_空の要素は無視する(self):
+        assert target.edit_address(['東京都', '', '  ', '千代田区']) == ['東京都千代田区']
+
+    def test_すべて空なら空リスト(self):
+        assert target.edit_address(['', '', '', '']) == []
+
+
+class TestChineseNumeral:
+    """漢数字への変換"""
+
+    def test_半角数字(self):
+        assert target.chinese_numeral('0123456789') == '〇一二三四五六七八九'
+
+    def test_全角数字(self):
+        assert target.chinese_numeral('０１２３４５６７８９') == '〇一二三四五六七八九'
+
+    def test_ハイフン(self):
+        assert target.chinese_numeral('1-2－3') == '一|二|三'
+
+    def test_それ以外はそのまま(self):
+        assert target.chinese_numeral('マンションA') == 'マンションA'
+
+
+class TestToVerticalChars:
+    """縦書き用の文字変換"""
+
+    def test_ハイフンは番地の区切り(self):
+        assert target.to_vertical_chars('1-2') == [
+            ('一', False), ('|', True), ('二', False)]
+
+    def test_数字の直後の長音記号は番地の区切り(self):
+        assert target.to_vertical_chars('１ー２') == [
+            ('一', False), ('|', True), ('二', False)]
+
+    def test_カタカナの長音記号は区切りにしない(self):
+        assert target.to_vertical_chars('センター') == [
+            ('セ', False), ('ン', False), ('タ', False), ('｜', False)]
+
+    def test_先頭の長音記号は区切りにしない(self):
+        assert target.to_vertical_chars('ー') == [('｜', False)]
+
+
+class TestBuildNames:
+    """連名の作成"""
+
+    def test_姓名ともに空の行を除く(self):
+        df = target.build_names([
+            ['山田', '太郎', '様'],
+            ['', '', ''],
+            ['', '', '様'],
+            ['', '花子', '様'],
+        ])
+        assert df.values.tolist() == [['山田', '太郎', '様'], ['', '花子', '様']]
+
+    def test_全員空なら0行(self):
+        df = target.build_names([['', ''], ['', '']])
+        assert len(df) == 0
+
+
+class TestEditNames:
+    """連名の文字数そろえ"""
+
+    def test_姓が空なら全角スペースで埋め名の長さをそろえる(self):
+        df = target.build_names([
+            ['大阪', '熊左衛門', '様'],
+            ['', 'さくら', '様'],
+        ])
+        assert target.edit_names(df) == ['大阪熊左衛門様', '　　さくら　様']
+
+
+class TestNameColumnsLayout:
+    """連名のレイアウト"""
+
+    @pytest.mark.parametrize('count', [1, 2, 3, 4, 5])
+    def test_表にある人数はそのまま(self, count):
+        base_x, side_width, font_size = target.name_columns_layout(
+            count, target.SEND_NAME_BASE_X, 0.8 * cm, 20)
+        assert base_x == target.SEND_NAME_BASE_X[count]
+        assert side_width == 0.8 * cm
+        assert font_size == 20
+
+    @pytest.mark.parametrize('count', [6, 7, 10])
+    def test_表より多い人数は最大人数の幅に収める(self, count):
+        base_x, side_width, font_size = target.name_columns_layout(
+            count, target.SEND_NAME_BASE_X, 0.8 * cm, 20)
+        assert base_x == target.SEND_NAME_BASE_X[5]
+        # 一番左の列の位置が5人のときと同じ
+        assert side_width * (count - 1) == pytest.approx(0.8 * cm * 4)
+        assert font_size < 20
+
+
+class TestReadAddressCsv:
+    """CSVの読み込み"""
+
+    def test_サンプルCSVを読み込める(self, sample_address_csv):
+        df = target.read_address_csv(sample_address_csv)
+        assert len(df) == 7
+        assert df.iloc[0]['氏名(姓)'] == '佐藤'
+        # 空欄は空文字
+        assert df.iloc[0]['会社名(会社欄)'] == ''
+
+    def test_郵便番号の先頭の0を残す(self, tmp_path):
+        path = tmp_path / 'address_list.csv'
+        path.write_text(
+            ','.join(target.REQUIRED_COLUMNS) + '\n'
+            + '山田,太郎,0123456,北海道,札幌市,1-1\n',
+            encoding='utf-8')
+        df = target.read_address_csv(str(path))
+        assert df.iloc[0]['郵便番号(自宅欄)'] == '0123456'
+
+    def test_必須の列が無いとエラー(self, tmp_path):
+        path = tmp_path / 'address_list.csv'
+        path.write_text('氏名(姓),氏名(名)\n山田,太郎\n', encoding='utf-8')
+        with pytest.raises(ValueError, match='郵便番号'):
+            target.read_address_csv(str(path))
+
+
+class TestBuildSendNames:
+    """宛先氏名の組み立て"""
+
+    def test_連名6まで読み込む(self):
+        row = pd.Series({'氏名(姓)': '山田', '氏名(名)': '太郎', '敬称': '様'})
+        for n in range(1, 7):
+            area = '自宅欄' if n <= 3 else '会社欄'
+            row[f'連名{n}(名:{area})'] = f'子{n}'
+            row[f'連名{n}(敬称:{area})'] = 'ちゃん'
+        df = target.build_send_names(row)
+        assert len(df) == 7
+        assert df.iloc[6].tolist() == ['', '子6', 'ちゃん']
+
+    def test_連名の列が無くても本人だけで作れる(self):
+        row = pd.Series({'氏名(姓)': '山田', '氏名(名)': '太郎', '敬称': '様'})
+        df = target.build_send_names(row)
+        assert df.values.tolist() == [['山田', '太郎', '様']]
+
+
+class TestBuildOwnerNames:
+    """送り元氏名の組み立て"""
+
+    def test_連名が空なら本人だけ(self):
+        row = pd.Series({
+            '氏名(姓)': '日本', '氏名(名)': '太郎',
+            '連名1(姓:自宅欄)': '', '連名1(名:自宅欄)': '',
+            '連名2(姓:自宅欄)': '', '連名2(名:自宅欄)': '',
+        })
+        assert len(target.build_owner_names(row)) == 1
+
+    def test_サンプルの送り元(self, sample_owner_csv):
+        df_owner = target.read_address_csv(sample_owner_csv)
+        df = target.build_owner_names(df_owner.iloc[0])
+        assert df.values.tolist() == [['日本', '太郎'], ['', '花子'], ['', '一太郎']]
+
+
+class TestCreatePdf:
+    """PDF作成"""
+
+    @pytest.mark.parametrize('layout', [True, False])
+    def test_サンプルCSVから宛先の数だけページを作る(
+            self, tmp_path, sample_address_csv, sample_owner_csv, layout):
+        out = tmp_path / 'address.pdf'
+        target.create_pdf(
+            target.read_address_csv(sample_address_csv),
+            target.read_address_csv(sample_owner_csv),
+            layout=layout, fname=str(out))
+        assert count_pdf_pages(out) == 7
+
+    def test_連名が多い宛先や郵便番号が空の宛先でも作れる(
+            self, tmp_path, sample_owner_csv):
+        row = {c: '' for c in target.REQUIRED_COLUMNS}
+        row.update({'氏名(姓)': '山田', '氏名(名)': '太郎', '敬称': '様',
+                    '自宅住所(都道府県)': '東京都'})
+        for n in range(1, 7):
+            area = '自宅欄' if n <= 3 else '会社欄'
+            row[f'連名{n}(名:{area})'] = f'子{n}'
+            row[f'連名{n}(敬称:{area})'] = 'ちゃん'
+        df_send = pd.DataFrame([row])
+
+        out = tmp_path / 'address.pdf'
+        target.create_pdf(df_send, target.read_address_csv(sample_owner_csv),
+                          layout=False, fname=str(out))
+        assert count_pdf_pages(out) == 1
+
+    def test_送り元が0行ならエラー(self, tmp_path, sample_address_csv):
+        df_owner = pd.DataFrame(columns=target.REQUIRED_COLUMNS)
+        with pytest.raises(ValueError, match='送り元'):
+            target.create_pdf(target.read_address_csv(sample_address_csv),
+                              df_owner, layout=False,
+                              fname=str(tmp_path / 'address.pdf'))
+
+
+class TestMain:
+    """コマンド実行"""
+
+    def test_カレントディレクトリのCSVからPDFを作る(
+            self, tmp_path, monkeypatch, sample_address_csv, sample_owner_csv):
+        shutil.copy(sample_address_csv, tmp_path)
+        shutil.copy(sample_owner_csv, tmp_path)
+        monkeypatch.chdir(tmp_path)
+
+        assert target.main(['--layout']) == 0
+        assert count_pdf_pages(tmp_path / 'address.pdf') == 7
+
+    def test_CSVが無いとエラーメッセージを出して終了コード1(
+            self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+
+        assert target.main([]) == 1
+        assert 'address_list.csv' in capsys.readouterr().err
+
+    def test_UTF8以外のCSVはエラーメッセージを出して終了コード1(
+            self, tmp_path, monkeypatch, capsys,
+            sample_address_csv, sample_owner_csv):
+        for src in (sample_address_csv, sample_owner_csv):
+            text = open(src, encoding='utf-8-sig').read()
+            dst = tmp_path / src.rsplit('/', 1)[-1]
+            dst.write_bytes(text.encode('shift_jis', errors='replace'))
+        monkeypatch.chdir(tmp_path)
+
+        assert target.main([]) == 1
+        assert 'UTF-8' in capsys.readouterr().err

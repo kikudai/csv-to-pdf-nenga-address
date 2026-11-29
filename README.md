@@ -46,6 +46,15 @@ cp ./sample_csv/*.csv ./
 python nenga_csv_to_pdf.py --layout
 ```
 
+## テスト
+```
+# 開発用ライブラリ（pytest）のインストール
+pip install -r requirements-dev.txt
+
+# テスト実行
+python -m pytest
+```
+
 ## 注意事項
 * csvファイル（年賀状住所、送り元情報）の文字コードは utf8 にする
 * pdf を Adobe acrobat reader DC などで開きっぱなしのとき、コマンド実行するとエラーになるので閉じて実行する
