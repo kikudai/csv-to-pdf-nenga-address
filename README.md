@@ -22,11 +22,13 @@ python nenga_csv_to_pdf.py
 ## 事前準備
 ### python のインストール
 * [Python環境構築ガイド - python.jp](https://www.python.jp/install/install.html) などを参考に python をインストール
+* Python 3.12 以上が必要（3.15 で動作確認）
+* VS Code の Dev Containers を使う場合は `.devcontainer/` の設定（Python 3.15 / Debian 13 trixie）で環境を作れます
 
 ### コマンド実行環境構築
 ```
 git clone https://github.com/kikudai/csv-to-pdf-nenga-address.git
-cd csv-to-pdf-nenga-address.git
+cd csv-to-pdf-nenga-address
 
 # ライブラリインストール
 pip install -r requirements.txt
