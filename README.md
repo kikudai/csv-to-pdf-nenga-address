@@ -19,7 +19,10 @@ mise run pdf:normal
 作成したpdfは、開くとはがきのレイアウト（郵便番号枠など）が重なって見えるので位置を確かめられ、
 そのまま印刷すればレイアウトは出ずに文字だけが印字されます。
 ## サンプル
-![sample_nenga](https://github.com/kikudai/csv-to-pdf-nenga-address/blob/main/sample_nenga.png)
+同じpdfを、画面で見たとき（左）と印刷したとき（右）です。上が年賀はがき（`mise run pdf`）、下が通常はがき（`mise run pdf:normal`）。
+画面では郵便番号枠などのレイアウトが重なって見え、印刷すると文字だけが出ます。
+
+![サンプル（画面で見たときと印刷したとき）](sample_nenga.png)
 
 ## 事前準備
 Python は [mise](https://mise.jdx.dev/) で導入します。
