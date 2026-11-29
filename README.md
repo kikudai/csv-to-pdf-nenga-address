@@ -48,7 +48,8 @@ python nenga_csv_to_pdf.py --layout
 
 ## 注意事項
 * csvファイル（年賀状住所、送り元情報）の文字コードは utf8 にする
-* pdf を Adobe acrobat reader DC などで開きっぱなしのとき、コマンド実行するとエラー（PermissionError: [Errno 13] Permission denied: 'address.pdf'）になるので閉じて実行する
+* pdf を Adobe acrobat reader DC などで開きっぱなしのとき、コマンド実行するとエラーになるので閉じて実行する
+* 宛先の連名は本人を含めて7名（連名6）まで、送り元の連名は3名（連名2）まで出力する。宛先が6名以上のときは文字を小さくして収める
 
 ## 感想
 * 作成期間約2日、本当は半日くらいで作りたかった
