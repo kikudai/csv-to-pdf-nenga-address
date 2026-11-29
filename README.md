@@ -147,9 +147,3 @@ mise run test    # 開発用ライブラリ（pytest）のインストールと�
   著作権表示も不要で、商用・非商用を問わず自由に使用・改変・再配布できます。
 * 次のファイルは 0BSD の対象外です。権利者の条件に従ってください。
   * `fonts/IPAexfont/`：IPAexフォント 004.01（[IPAフォントライセンスv1.0](fonts/IPAexfont/IPA_Font_License_Agreement_v1.0.txt)）
-
-## 感想
-* 作成期間約2日、本当は半日くらいで作りたかった
-* ここのコードをもとに作成しました。ありがたや。これがなければ、もう1日くらいかかっていそう  
-https://github.com/satemochi/saaaaah/blob/master/misc/new_year_card/write_address.py 
-* 恥ずかしコード、リファクタリングすれば半分くらいのコードになりそう
