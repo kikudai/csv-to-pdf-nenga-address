@@ -20,10 +20,13 @@ def layout_annotations(path):
     return result
 
 
-def has_inline_image(path) -> bool:
-    """ページの本文にレイアウト画像（インライン画像）が描かれているか"""
-    return any(b'BI' in page.get_contents().get_data().split()
-               for page in PdfReader(path).pages)
+def has_layout_image(path) -> bool:
+    """ページの本文にレイアウト画像が描かれているか"""
+    for page in PdfReader(path).pages:
+        xobjects = page['/Resources'].get('/XObject', {})
+        if any(x.get_object()['/Subtype'] == '/Image' for x in xobjects.values()):
+            return True
+    return False
 
 
 def count_pdf_pages(path) -> int:
@@ -136,6 +139,14 @@ class TestEditNames:
             ['', 'さくら', '様'],
         ])
         assert target.edit_names(df) == ['大阪熊左衛門様', '　　さくら　様']
+
+    def test_敬称の列が無い送り元の連名もそろえる(self):
+        df = target.build_names([['日本', '太郎'], ['', '花子'], ['', '一']])
+        assert target.edit_names(df) == ['日本太郎', '　　花子', '　　一　']
+
+    def test_名が最長の人はそのまま(self):
+        df = target.build_names([['山田', '一', '様'], ['山田', '一二三', '様']])
+        assert target.edit_names(df) == ['山田一　　様', '山田一二三様']
 
 
 class TestNameColumnsLayout:
@@ -318,7 +329,7 @@ class TestCreatePdf:
         # 見た目は全ページで1つを共有する（ファイルが大きくならない）
         assert len({annots[0]['/AP'].raw_get('/N').idnum for annots in pages}) == 1
         # 本文にはレイアウト画像を描かない
-        assert not has_inline_image(out)
+        assert not has_layout_image(out)
 
     def test_印刷用はレイアウトを本文に描き注釈は付けない(
             self, tmp_path, sample_address_csv, sample_owner_csv):
@@ -327,8 +338,13 @@ class TestCreatePdf:
             target.read_address_csv(sample_address_csv),
             target.read_address_csv(sample_owner_csv),
             layout=target.LAYOUT_PRINT, fname=str(out))
-        assert has_inline_image(out)
+        assert has_layout_image(out)
         assert all(annots == [] for annots in layout_annotations(out))
+        # レイアウト画像は全ページで1つを共有する（ファイルが大きくならない）
+        image_ids = {x.idnum
+                     for page in PdfReader(out).pages
+                     for x in page['/Resources']['/XObject'].values()}
+        assert len(image_ids) == 1
 
     def test_レイアウトなしは画像も注釈も無い(
             self, tmp_path, sample_address_csv, sample_owner_csv):
@@ -337,7 +353,7 @@ class TestCreatePdf:
             target.read_address_csv(sample_address_csv),
             target.read_address_csv(sample_owner_csv),
             layout=target.LAYOUT_NONE, fname=str(out))
-        assert not has_inline_image(out)
+        assert not has_layout_image(out)
         assert all(annots == [] for annots in layout_annotations(out))
 
     def test_不正なlayoutはエラー(self, tmp_path, sample_address_csv,
@@ -383,7 +399,7 @@ class TestMain:
         assert target.main(args) == 0
         out = tmp_path / 'address.pdf'
         assert all(bool(a) == annotated for a in layout_annotations(out))
-        assert has_inline_image(out) == inline
+        assert has_layout_image(out) == inline
 
     def test_layoutとno_layoutは同時に指定できない(self):
         with pytest.raises(SystemExit) as e:
@@ -498,14 +514,14 @@ class TestCardType:
             assert mx - nx == pytest.approx(0.075 * cm)
 
     def test_通常はがきは差出人の住所と氏名も下にずれる(self):
-        owner_info = {
-            "zipcode": '1234567',
-            "address": target.edit_address(['東京都', '千代田区', '1-1']),
-            "names": target.build_names([['日本', '太郎'], ['', '花子']]),
-        }
+        owner_info = target.OwnerInfo(
+            zipcode='1234567',
+            address=target.edit_address(['東京都', '千代田区', '1-1']),
+            names=target.build_names([['日本', '太郎'], ['', '花子']]),
+        )
         nenga, normal = FakeCanvas(), FakeCanvas()
-        target.drow_owner_info(nenga, owner_info, target.CARD_TYPES['nenga'])
-        target.drow_owner_info(normal, owner_info, target.CARD_TYPES['normal'])
+        target.draw_owner_info(nenga, owner_info, target.CARD_TYPES['nenga'])
+        target.draw_owner_info(normal, owner_info, target.CARD_TYPES['normal'])
 
         assert len(nenga.strings) == len(normal.strings)
         for (nx, ny, nt), (mx, my, mt) in zip(nenga.strings, normal.strings):
@@ -514,9 +530,9 @@ class TestCardType:
             assert ny - my == pytest.approx(1.44 * cm)
 
     def test_宛先の郵便番号の位置ははがきの種類で変わらない(self):
-        # 宛先の郵便番号は NengaPdf.draw_zipcode で描き、はがきの種類に依存しない
+        # 宛先の郵便番号は draw_zipcode で描き、はがきの種類に依存しない
         fake = FakeCanvas()
-        target.NengaPdf(fake).draw_zipcode('1234567')
+        target.draw_zipcode(fake, '1234567')
         assert fake.strings[0][1] == 13 * cm
 
     @pytest.mark.parametrize('layout', target.LAYOUT_MODES)

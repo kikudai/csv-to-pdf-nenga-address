@@ -7,7 +7,6 @@ from typing import Dict, List, Tuple
 
 import pandas as pd
 from pandas import DataFrame
-from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (ArrayObject, DecodedStreamObject, DictionaryObject,
                            FloatObject, NameObject, NumberObject)
@@ -104,6 +103,10 @@ LONG_VOWEL = 'ー'
 # 数字（半角・全角・漢数字）
 DIGITS = '0123456789０１２３４５６７８９〇一二三四五六七八九十'
 
+# フォント（明朝: 住所・氏名、ゴシック: 郵便番号）
+MINCHO = 'IPAexm'
+GOTHIC = 'IPAexg'
+
 # 宛先住所（1行目の列のx座標、行の間隔、文字サイズ）
 SEND_ADDRESS_X = 8.7 * cm
 SEND_ADDRESS_LINE_PITCH = 0.6 * cm
@@ -117,14 +120,25 @@ SEND_ADDRESS_INDENT_CHARS = 2
 OWNER_ADDRESS_X = 2.8 * cm
 OWNER_ADDRESS_LINE_PITCH = 0.5 * cm
 OWNER_ADDRESS_FONT_SIZE = 10.5
+# 送り元住所の1文字目のベースライン（年賀はがきの位置）と、文字の送り
+OWNER_ADDRESS_TOP_Y = 8.5 * cm
+OWNER_ADDRESS_CHAR_PITCH = 11
 
 # 宛先氏名（文字サイズ、連名の横間隔）
 SEND_NAME_FONT_SIZE = 20
 SEND_NAME_SIDE_WIDTH = 0.8 * cm
+# 宛先氏名の1文字目のベースラインと、文字の送り
+SEND_NAME_TOP_Y = 10.5 * cm
+SEND_NAME_CHAR_PITCH = 1 * cm
 # この人数を超える連名は、この人数分の幅に収まるよう縮める
 SEND_NAME_MAX_COLUMNS = 5
 # 宛先氏名と住所の最小のすき間
 SEND_NAME_MIN_GAP = 0.3 * cm
+# 送り元氏名（文字サイズ、連名の横間隔、1文字目のベースライン、文字の送り）
+OWNER_NAME_FONT_SIZE = 9.5
+OWNER_NAME_SIDE_WIDTH = 0.4 * cm
+OWNER_NAME_TOP_Y = 5.8 * cm
+OWNER_NAME_CHAR_PITCH = 0.6 * cm
 # 送り元氏名の連名人数ごとの基準x座標
 OWNER_NAME_BASE_X = {
     1: 0.5 * cm,
@@ -132,14 +146,73 @@ OWNER_NAME_BASE_X = {
     3: 1.5 * cm,
 }
 
+# 郵便番号の数字の間に足す間隔
+ZIPCODE_CHAR_MARGIN = 0.17 * cm
+# 宛先郵便番号（1文字目の位置、文字サイズ、文字送りを測るときの文字サイズ）
+SEND_ZIPCODE_X = 4.6 * cm
+SEND_ZIPCODE_Y = 13 * cm
+SEND_ZIPCODE_FONT_SIZE = 15
+SEND_ZIPCODE_PITCH_FONT_SIZE = 24
+# 送り元郵便番号（1文字目のx座標（年賀はがきの位置）、上3桁と下4桁の間に足す間隔、
+# 文字サイズ、文字送りを測るときの文字サイズ）。y座標ははがきの種類ごとに CardType で持つ
+OWNER_ZIPCODE_X = 0.66 * cm
+OWNER_ZIPCODE_GAP = 0.15 * cm
+OWNER_ZIPCODE_FONT_SIZE = 13
+OWNER_ZIPCODE_PITCH_FONT_SIZE = 10
 
-def new_pdf(fname=OUTPUT_PDF):
-    """pdf Canvas作成"""
-    pdfmetrics.registerFont(TTFont('IPAexm', IPA_EX_M_TTF))
-    pdfmetrics.registerFont(TTFont('IPAexg', IPA_EX_G_TTF))
-    pdf = canvas.Canvas(fname)
-    pdf.setPageSize(PAGE_SIZE)
-    return pdf
+# レイアウト画像の左端のx座標
+LAYOUT_IMAGE_X = 2
+
+# 漢数字への変換表（半角・全角の数字を漢数字に、ハイフン類を縦棒に）
+_KANJI_DIGITS = '〇一二三四五六七八九'
+CHINESE_NUMERAL_TABLE = {
+    **{ord(d): k for d, k in zip('0123456789', _KANJI_DIGITS)},
+    **{ord(d): k for d, k in zip('０１２３４５６７８９', _KANJI_DIGITS)},
+    **{ord(h): '|' for h in HYPHENS},
+}
+
+
+@dataclass(frozen=True)
+class VerticalAddressStyle:
+    """縦書きの住所の書式"""
+    # 1行目の列のx座標、行の間隔
+    x: float
+    line_pitch: float
+    # 文字の送り、文字サイズ
+    char_pitch: float
+    font_size: float
+    # 番地の区切り（小さい縦棒）の文字サイズと、ずらす量
+    separator_font_size: float
+    separator_dx: float
+    separator_dy: float = 2
+    # 2行目以降の字下げ（文字数）
+    indent_chars: int = 0
+
+
+SEND_ADDRESS_STYLE = VerticalAddressStyle(
+    x=SEND_ADDRESS_X, line_pitch=SEND_ADDRESS_LINE_PITCH,
+    char_pitch=SEND_ADDRESS_CHAR_PITCH, font_size=SEND_ADDRESS_FONT_SIZE,
+    separator_font_size=8, separator_dx=6,
+    indent_chars=SEND_ADDRESS_INDENT_CHARS)
+OWNER_ADDRESS_STYLE = VerticalAddressStyle(
+    x=OWNER_ADDRESS_X, line_pitch=OWNER_ADDRESS_LINE_PITCH,
+    char_pitch=OWNER_ADDRESS_CHAR_PITCH, font_size=OWNER_ADDRESS_FONT_SIZE,
+    separator_font_size=6, separator_dx=5)
+
+
+@dataclass(frozen=True)
+class OwnerInfo:
+    """送り元（差出人）の情報"""
+    zipcode: str
+    address: List[str]
+    names: DataFrame
+
+
+def new_pdf(fname=OUTPUT_PDF) -> canvas.Canvas:
+    """はがきサイズのpdf Canvasを作成する（フォントも登録する）"""
+    pdfmetrics.registerFont(TTFont(MINCHO, IPA_EX_M_TTF))
+    pdfmetrics.registerFont(TTFont(GOTHIC, IPA_EX_G_TTF))
+    return canvas.Canvas(fname, pagesize=PAGE_SIZE)
 
 
 def normalize_zipcode(zipcode) -> str:
@@ -151,51 +224,52 @@ def normalize_zipcode(zipcode) -> str:
     return ''.join(c for c in s if c in '0123456789')
 
 
-class NengaPdf:
-    """年賀状のPDFクラス"""
-
-    def __init__(self, pdf: canvas.Canvas):
-        self.pdf = pdf
-
-    def draw_zipcode(self, zipcode: str):
-        """
-        郵便番号をpdfに配置する
-        """
-        # 文字サイズ
-        ZIP_CODE_FONT_SIZE = 15
-        # 文字間隔（パディング）
-        ZIP_CODE_FONT_PADDING = 24
-        # 文字間隔（マージン）
-        ZIP_CODE_FONT_MARGIN = 0.17 * cm
-
-        # pdf上ハイフン表示が不要なため数字のみにする
-        zipcode = normalize_zipcode(zipcode)
-        if not zipcode:
-            return
-
-        self.pdf.setFont('IPAexg', ZIP_CODE_FONT_SIZE)
-        width_char = getFont('IPAexg').stringWidth(
-            '0', ZIP_CODE_FONT_PADDING) + ZIP_CODE_FONT_MARGIN
-        for i, c in enumerate(zipcode):
-            x = 4.6 * cm + width_char * i
-            y = 13 * cm
-            self.pdf.drawString(x, y, c)
-
-
-def draw_image(pdf: canvas.Canvas, card: CardType = CARD_TYPES[DEFAULT_CARD]):
+def draw_zipcode_chars(pdf: canvas.Canvas, zipcode, x: float, y: float,
+                       font_size: float, pitch_font_size: float,
+                       gap: float = 0):
     """
-    pdfの背景画像設置
+    郵便番号を1文字ずつ横に並べて描く（ハイフンは描かない。空なら何もしない）
+    gap: 上3桁と下4桁の間に足す間隔
     """
-    image = Image.open(card.layout_image)
-    pdf.drawInlineImage(image, 2, 0, width=PAGE_SIZE[0], height=PAGE_SIZE[1])
+    zipcode = normalize_zipcode(zipcode)
+    if not zipcode:
+        return
+
+    pdf.setFont(GOTHIC, font_size)
+    pitch = getFont(GOTHIC).stringWidth('0', pitch_font_size) + ZIPCODE_CHAR_MARGIN
+    for i, c in enumerate(zipcode):
+        pdf.drawString(x + (gap if i > 2 else 0) + pitch * i, y, c)
+
+
+def draw_zipcode(pdf: canvas.Canvas, zipcode):
+    """宛先郵便番号（位置ははがきの種類によらない）"""
+    draw_zipcode_chars(pdf, zipcode, SEND_ZIPCODE_X, SEND_ZIPCODE_Y,
+                       SEND_ZIPCODE_FONT_SIZE, SEND_ZIPCODE_PITCH_FONT_SIZE)
+
+
+def draw_zipcode_owner(pdf: canvas.Canvas, zipcode,
+                       card: CardType = CARD_TYPES[DEFAULT_CARD]):
+    """送り元郵便番号"""
+    draw_zipcode_chars(pdf, zipcode, OWNER_ZIPCODE_X + card.owner_zip_x_offset,
+                       card.owner_zip_y, OWNER_ZIPCODE_FONT_SIZE,
+                       OWNER_ZIPCODE_PITCH_FONT_SIZE, gap=OWNER_ZIPCODE_GAP)
+
+
+def draw_image(pdf: canvas.Canvas, card: CardType = CARD_TYPES[DEFAULT_CARD],
+               mask=None):
+    """
+    pdfにレイアウト画像を置く（同じ画像は全ページで1つを共有する）
+    mask: 透明にする色の範囲（LAYOUT_WHITE_MASK など）
+    """
+    pdf.drawImage(card.layout_image, LAYOUT_IMAGE_X, 0, width=PAGE_SIZE[0],
+                  height=PAGE_SIZE[1], mask=mask)
 
 
 def layout_only_pdf(card: CardType) -> bytes:
     """レイアウト画像だけを載せた1ページのPDF（白い部分は透明）を作る"""
     buf = io.BytesIO()
     pdf = canvas.Canvas(buf, pagesize=PAGE_SIZE)
-    pdf.drawImage(card.layout_image, 2, 0, width=PAGE_SIZE[0],
-                  height=PAGE_SIZE[1], mask=LAYOUT_WHITE_MASK)
+    draw_image(pdf, card, mask=LAYOUT_WHITE_MASK)
     pdf.showPage()
     pdf.save()
     return buf.getvalue()
@@ -207,7 +281,8 @@ def add_screen_only_layout(pdf_data: bytes, card: CardType) -> PdfWriter:
     """
     writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf_data)))
     layout_page = PdfReader(io.BytesIO(layout_only_pdf(card))).pages[0]
-    width, height = (FloatObject(v) for v in PAGE_SIZE)
+    page_rect = ArrayObject([FloatObject(0), FloatObject(0),
+                             *(FloatObject(v) for v in PAGE_SIZE)])
 
     # 注釈の見た目（Form XObject）。全ページで1つを共有する
     form = DecodedStreamObject()
@@ -215,7 +290,7 @@ def add_screen_only_layout(pdf_data: bytes, card: CardType) -> PdfWriter:
     form.update({
         NameObject("/Type"): NameObject("/XObject"),
         NameObject("/Subtype"): NameObject("/Form"),
-        NameObject("/BBox"): ArrayObject([FloatObject(0), FloatObject(0), width, height]),
+        NameObject("/BBox"): page_rect,
         NameObject("/Resources"): layout_page["/Resources"].get_object().clone(writer),
     })
     # Form XObject はストリームなので間接オブジェクトとして登録する
@@ -225,42 +300,11 @@ def add_screen_only_layout(pdf_data: bytes, card: CardType) -> PdfWriter:
         writer.add_annotation(page, DictionaryObject({
             NameObject("/Type"): NameObject("/Annot"),
             NameObject("/Subtype"): NameObject("/Stamp"),
-            NameObject("/Rect"): ArrayObject([FloatObject(0), FloatObject(0), width, height]),
+            NameObject("/Rect"): page_rect.clone(writer),
             NameObject("/F"): NumberObject(ANNOT_FLAG_LOCKED),
             NameObject("/AP"): DictionaryObject({NameObject("/N"): form_ref}),
         }))
     return writer
-
-
-def draw_zipcode_owner(pdf: canvas.Canvas, zipcode,
-                       card: CardType = CARD_TYPES[DEFAULT_CARD]):
-    """
-    送り元郵便番号
-    """
-    # 文字サイズ
-    _ZIP_CODE_FONT_SIZE = 13
-    # 文字間隔（パディング）
-    _ZIP_CODE_FONT_PADDING = 10
-    # 文字間隔（マージン）
-    _ZIP_CODE_FONT_MARGIN = 0.17 * cm
-
-    zipcode = normalize_zipcode(zipcode)
-    if not zipcode:
-        return
-
-    pdf.setFont('IPAexg', _ZIP_CODE_FONT_SIZE)
-    _width_char = getFont('IPAexg').stringWidth(
-        '0', _ZIP_CODE_FONT_PADDING) + _ZIP_CODE_FONT_MARGIN
-
-    for i, c in enumerate(zipcode):
-        # 微調整
-        if i > 2:
-            x = 0.81 * cm + _width_char * i
-        else:
-            x = 0.66 * cm + _width_char * i
-        x += card.owner_zip_x_offset
-        y = card.owner_zip_y
-        pdf.drawString(x, y, c)
 
 
 def name_columns_layout(count: int, base_x_table: Dict[int, float],
@@ -320,6 +364,32 @@ def build_names(rows: List[List[str]]) -> DataFrame:
     return DataFrame(data=cleaned).reset_index(drop=True)
 
 
+def edit_names(df_name: DataFrame) -> List[str]:
+    """
+    連名の姓・名の文字数をそろえ、1人ずつの氏名文字列にする
+    （姓が空のときは全角スペースで埋め、名が短いときは全角スペースで埋める）
+    """
+    df_name = df_name.fillna('')
+    max_sei = df_name[0].map(len).max()
+    max_mei = df_name[1].map(len).max()
+
+    names = []
+    for sei, mei, *rest in df_name.values:
+        names.append((sei or '　' * max_sei) + mei.ljust(max_mei, '　') + ''.join(rest))
+    return names
+
+
+def draw_name_columns(pdf: canvas.Canvas, df_names: DataFrame, base_x: float,
+                      side_width: float, font_size: float,
+                      top_y: float, char_pitch: float):
+    """連名を1人1列の縦書きで、右の列から順に描く"""
+    pdf.setFont(MINCHO, font_size)
+    for col, name in enumerate(edit_names(df_names)):
+        x = base_x - side_width * col
+        for i, c in enumerate(name):
+            pdf.drawString(x, top_y - char_pitch * i, c)
+
+
 def draw_send_name(pdf: canvas.Canvas, df_send_name: DataFrame,
                    address_line_count: int = 1):
     """
@@ -328,75 +398,24 @@ def draw_send_name(pdf: canvas.Canvas, df_send_name: DataFrame,
     """
     if len(df_send_name) == 0:
         return
-
     base_x, side_width, font_size = send_name_layout(
         len(df_send_name), address_line_count)
-
-    pdf.setFont('IPAexm', font_size)
-
-    base_y = 10.5 * cm
-    MARGIN = 1 * cm
-
-    names = edit_names(df_send_name)
-
-    for i_owner_names, name in enumerate(names):
-        x = base_x - side_width * i_owner_names
-        for i, c in enumerate(name):
-            y = base_y - MARGIN * i
-            pdf.drawString(x, y, c)
-
-
-def edit_names(df_name: DataFrame) -> List[str]:
-    """
-    連名の姓・名の文字数をそろえ、1人ずつの氏名文字列にする
-    （姓が空のときは全角スペースで埋め、名が短いときは全角スペースで埋める）
-    """
-    df_name = df_name.fillna('')
-
-    max_sei = df_name[0].map(len).max()
-    max_mei = df_name[1].map(len).max()
-
-    owner_names = []
-    for sei_mei in df_name.values:
-        # 姓・名ループ
-        owner_name = ""
-        for i_sei_mei, sm in enumerate(sei_mei):
-            # 姓が空の場合は全角スペースで埋める
-            if i_sei_mei == 0 and len(sm) == 0:
-                owner_name = "　" * max_sei
-            elif i_sei_mei == 1 and len(sm) < max_mei:
-                owner_name = owner_name + sm + "　" * (max_mei - len(sm))
-            else:
-                owner_name = owner_name + sm
-        owner_names.append(owner_name)
-
-    return owner_names
+    draw_name_columns(pdf, df_send_name, base_x, side_width, font_size,
+                      SEND_NAME_TOP_Y, SEND_NAME_CHAR_PITCH)
 
 
 def draw_name_owner(pdf: canvas.Canvas, names: DataFrame, down: float = 0):
     """
     送り元氏名（連名にも対応）
+    down: 年賀はがきの位置から下へずらす量
     """
     if len(names) == 0:
         return
-
     base_x, side_width, font_size = name_columns_layout(
         len(names), OWNER_NAME_BASE_X,
-        side_width=0.4 * cm, font_size=9.5)
-
-    pdf.setFont('IPAexm', font_size)
-
-    base_y = 5.8 * cm - down
-    MARGIN = 0.6 * cm
-
-    # 連名ループ
-    owner_names = edit_names(names)
-
-    for i_owner_names, name in enumerate(owner_names):
-        x = base_x - side_width * i_owner_names
-        for i, c in enumerate(name):
-            y = base_y - MARGIN * i
-            pdf.drawString(x, y, c)
+        side_width=OWNER_NAME_SIDE_WIDTH, font_size=OWNER_NAME_FONT_SIZE)
+    draw_name_columns(pdf, names, base_x, side_width, font_size,
+                      OWNER_NAME_TOP_Y - down, OWNER_NAME_CHAR_PITCH)
 
 
 def edit_address(address: List, max_len: int = ADDRESS_LINE_MAX) -> List[str]:
@@ -424,6 +443,11 @@ def edit_address(address: List, max_len: int = ADDRESS_LINE_MAX) -> List[str]:
     return lines
 
 
+def chinese_numeral(s: str) -> str:
+    """数字（半角・全角）を漢数字に、ハイフン類を縦棒に変換する"""
+    return s.translate(CHINESE_NUMERAL_TABLE)
+
+
 def to_vertical_chars(line: str) -> List[Tuple[str, bool]]:
     """
     住所1行を縦書き用の文字に変換し、(文字, 番地の区切りか) のリストを返す。
@@ -444,74 +468,49 @@ def to_vertical_chars(line: str) -> List[Tuple[str, bool]]:
     return result
 
 
-def draw_send_address(pdf: canvas.Canvas, address: List):
+def draw_vertical_address(pdf: canvas.Canvas, address: List[str],
+                          style: VerticalAddressStyle, top_y: float):
     """
-    宛先住所
+    住所を1行1列の縦書きで、右の列から順に描く
+    top_y: 1行目の1文字目のベースライン（2行目以降は style.indent_chars 文字分下げる）
     """
-    # 文字サイズ
-    SEND_ADDRES_1_FONT_SIZE = SEND_ADDRESS_FONT_SIZE
+    for line_no, line in enumerate(address):
+        x = style.x - style.line_pitch * line_no
+        line_top = top_y
+        if line_no > 0:
+            line_top -= style.char_pitch * style.indent_chars
 
-    for addr_i, addr_word in enumerate(address):
-        addr_x = SEND_ADDRESS_X - SEND_ADDRESS_LINE_PITCH * addr_i
-        # 2行目以降は字下げして書き始める
-        top_y = SEND_ADDRESS_TOP_Y
-        if addr_i > 0:
-            top_y -= SEND_ADDRESS_CHAR_PITCH * SEND_ADDRESS_INDENT_CHARS
-
-        for i, (c, is_separator) in enumerate(to_vertical_chars(addr_word)):
-            y = top_y - SEND_ADDRESS_CHAR_PITCH * i
-
-            # 住所の番地前後のハイフンの文字サイズ変更
+        for i, (c, is_separator) in enumerate(to_vertical_chars(line)):
+            y = line_top - style.char_pitch * i
+            # 番地の区切りは小さくして、列の中央に寄せる
             if is_separator:
-                pdf.setFont('IPAexm', 8)
-                pdf.drawString(addr_x + 6, y + 2, c)
+                pdf.setFont(MINCHO, style.separator_font_size)
+                pdf.drawString(x + style.separator_dx, y + style.separator_dy, c)
             else:
-                pdf.setFont('IPAexm', SEND_ADDRES_1_FONT_SIZE)
-                pdf.drawString(addr_x, y, c)
+                pdf.setFont(MINCHO, style.font_size)
+                pdf.drawString(x, y, c)
 
 
-def draw_send_address_owner(pdf: canvas.Canvas, address: List, down: float = 0):
+def draw_send_address(pdf: canvas.Canvas, address: List[str]):
+    """宛先住所（2行目以降は字下げする）"""
+    draw_vertical_address(pdf, address, SEND_ADDRESS_STYLE, SEND_ADDRESS_TOP_Y)
+
+
+def draw_send_address_owner(pdf: canvas.Canvas, address: List[str], down: float = 0):
     """
     送り元住所
+    down: 年賀はがきの位置から下へずらす量
     """
-    # 文字サイズ
-    SEND_ADDRES_1_FONT_SIZE = OWNER_ADDRESS_FONT_SIZE
-
-    for addr_i, addr_word in enumerate(address):
-        addr_x = OWNER_ADDRESS_X - OWNER_ADDRESS_LINE_PITCH * addr_i
-
-        for i, (c, is_separator) in enumerate(to_vertical_chars(addr_word)):
-            y = 8.5 * cm - down - (11 * i)
-
-            # 住所の番地前後のハイフンの文字サイズ変更
-            if is_separator:
-                pdf.setFont('IPAexm', 6)
-                pdf.drawString(addr_x + 5, y + 2, c)
-            else:
-                pdf.setFont('IPAexm', SEND_ADDRES_1_FONT_SIZE)
-                pdf.drawString(addr_x, y, c)
+    draw_vertical_address(pdf, address, OWNER_ADDRESS_STYLE,
+                          OWNER_ADDRESS_TOP_Y - down)
 
 
-def chinese_numeral(s: str) -> str:
-    """数字（半角・全角）を漢数字に、ハイフン類を縦棒に変換する"""
-    kanji = '〇一二三四五六七八九'
-    convert_table = {ord(d): k for d, k in zip('0123456789', kanji)}
-    convert_table.update({ord(d): k for d, k in zip('０１２３４５６７８９', kanji)})
-    convert_table.update({ord(h): '|' for h in HYPHENS})
-    return s.translate(convert_table)
-
-
-def drow_owner_info(pdf, owner_info: Dict,
+def draw_owner_info(pdf: canvas.Canvas, owner_info: OwnerInfo,
                     card: CardType = CARD_TYPES[DEFAULT_CARD]):
-    """
-    送り元情報
-    """
-    zipcode = owner_info["zipcode"]
-    draw_zipcode_owner(pdf, zipcode, card)
-    address = owner_info["address"]
-    draw_send_address_owner(pdf, address, card.owner_block_down)
-    names = owner_info["names"]
-    draw_name_owner(pdf, names, card.owner_block_down)
+    """送り元情報（郵便番号・住所・氏名）"""
+    draw_zipcode_owner(pdf, owner_info.zipcode, card)
+    draw_send_address_owner(pdf, owner_info.address, card.owner_block_down)
+    draw_name_owner(pdf, owner_info.names, card.owner_block_down)
 
 
 def get_value(row, column: str) -> str:
@@ -575,6 +574,15 @@ def build_owner_names(row) -> DataFrame:
     return build_names(rows)
 
 
+def build_owner_info(row) -> OwnerInfo:
+    """送り元CSVの行から送り元情報を作る"""
+    return OwnerInfo(
+        zipcode=get_value(row, '郵便番号(自宅欄)'),
+        address=edit_address(address_parts(row)),
+        names=build_owner_names(row),
+    )
+
+
 def create_pdf(df_send: DataFrame, df_owner: DataFrame,
                layout: str = LAYOUT_SCREEN, fname: str = OUTPUT_PDF,
                card: str = DEFAULT_CARD):
@@ -589,40 +597,31 @@ def create_pdf(df_send: DataFrame, df_owner: DataFrame,
     if len(df_owner) == 0:
         raise ValueError(f"{OWNER_INFO_CSV} に送り元の行がありません")
 
-    owner_row = df_owner.iloc[0]
-    owner_info = {
-        "zipcode": get_value(owner_row, '郵便番号(自宅欄)'),
-        "address": edit_address(address_parts(owner_row)),
-        "names": build_owner_names(owner_row),
-    }
+    owner_info = build_owner_info(df_owner.iloc[0])
 
     buf = io.BytesIO()
-    nenga_pdf = NengaPdf(new_pdf(buf))
-
+    pdf = new_pdf(buf)
     for _, row in df_send.iterrows():
-        # はがきのレイアウト出力
         if layout == LAYOUT_PRINT:
-            draw_image(nenga_pdf.pdf, card_type)
+            draw_image(pdf, card_type)
 
+        # 宛先
         send_address = edit_address(address_parts(row))
-        nenga_pdf.draw_zipcode(get_value(row, '郵便番号(自宅欄)'))
-        draw_send_address(nenga_pdf.pdf, send_address)
-        draw_send_name(nenga_pdf.pdf, build_send_names(row), len(send_address))
+        draw_zipcode(pdf, get_value(row, '郵便番号(自宅欄)'))
+        draw_send_address(pdf, send_address)
+        draw_send_name(pdf, build_send_names(row), len(send_address))
 
         # 送り元
-        drow_owner_info(nenga_pdf.pdf, owner_info, card_type)
+        draw_owner_info(pdf, owner_info, card_type)
 
-        # 改ページ
-        nenga_pdf.pdf.showPage()
-
-    nenga_pdf.pdf.save()
+        pdf.showPage()
+    pdf.save()
 
     # PDF保存
-    if layout == LAYOUT_SCREEN:
-        with open(fname, 'wb') as f:
+    with open(fname, 'wb') as f:
+        if layout == LAYOUT_SCREEN:
             add_screen_only_layout(buf.getvalue(), card_type).write(f)
-    else:
-        with open(fname, 'wb') as f:
+        else:
             f.write(buf.getvalue())
 
 
