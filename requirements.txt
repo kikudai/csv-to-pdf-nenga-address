@@ -1,5 +1,5 @@
-
-###### Requirements without Version Specifiers ######`
-pandas
-reportlab
-numpy
+# Python 3.12 以上が必要（numpy 2.5 系の要件）
+# 既知の脆弱性の修正を含む、現行の安定版系列以上を指定
+pandas>=3.1.0
+reportlab>=5.1.0
+Pillow>=13.0.0
