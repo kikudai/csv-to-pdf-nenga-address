@@ -82,14 +82,22 @@ LONG_VOWEL = 'ー'
 # 数字（半角・全角・漢数字）
 DIGITS = '0123456789０１２３４５６７８９〇一二三四五六七八九十'
 
-# 宛先氏名の連名人数ごとの基準x座標
-SEND_NAME_BASE_X = {
-    1: 5.1 * cm,
-    2: 6.1 * cm,
-    3: 6.1 * cm,
-    4: 6.6 * cm,
-    5: 7.1 * cm,
-}
+# 宛先住所（1行目の列のx座標、行の間隔、文字サイズ）
+SEND_ADDRESS_X = 8.7 * cm
+SEND_ADDRESS_LINE_PITCH = 0.6 * cm
+SEND_ADDRESS_FONT_SIZE = 14
+# 送り元住所（1行目の列のx座標、行の間隔、文字サイズ）
+OWNER_ADDRESS_X = 2.8 * cm
+OWNER_ADDRESS_LINE_PITCH = 0.5 * cm
+OWNER_ADDRESS_FONT_SIZE = 10.5
+
+# 宛先氏名（文字サイズ、連名の横間隔）
+SEND_NAME_FONT_SIZE = 20
+SEND_NAME_SIDE_WIDTH = 0.8 * cm
+# この人数を超える連名は、この人数分の幅に収まるよう縮める
+SEND_NAME_MAX_COLUMNS = 5
+# 宛先氏名と住所の最小のすき間
+SEND_NAME_MIN_GAP = 0.3 * cm
 # 送り元氏名の連名人数ごとの基準x座標
 OWNER_NAME_BASE_X = {
     1: 0.5 * cm,
@@ -201,6 +209,39 @@ def name_columns_layout(count: int, base_x_table: Dict[int, float],
     return base_x_table[max_count], side_width * scale, font_size * scale
 
 
+def send_name_layout(count: int, address_line_count: int
+                     ) -> Tuple[float, float, float]:
+    """
+    宛先氏名の (一番右の列のx座標, 連名の横間隔, 文字サイズ) を返す。
+    宛先住所の一番左の列と、送り元住所の一番右の列の、ちょうど真ん中に氏名の列全体がくるよう配置する。
+    連名が多い・住所の行が多いなどで間に収まらないときは、文字と間隔を縮める。
+    """
+    side_width = SEND_NAME_SIDE_WIDTH
+    font_size = SEND_NAME_FONT_SIZE
+    if count > SEND_NAME_MAX_COLUMNS:
+        scale = (SEND_NAME_MAX_COLUMNS - 1) / (count - 1)
+        side_width *= scale
+        font_size *= scale
+
+    # 宛先住所の一番左の列の左端
+    right = SEND_ADDRESS_X - SEND_ADDRESS_LINE_PITCH * (max(address_line_count, 1) - 1)
+    # 送り元住所の一番右の列（1行目）の右端
+    left = OWNER_ADDRESS_X + OWNER_ADDRESS_FONT_SIZE
+
+    # 氏名の列全体の幅
+    block_width = side_width * (count - 1) + font_size
+    available = right - left - SEND_NAME_MIN_GAP * 2
+    if 0 < available < block_width:
+        scale = available / block_width
+        side_width *= scale
+        font_size *= scale
+        block_width = available
+
+    center = (left + right) / 2
+    base_x = center + block_width / 2 - font_size
+    return base_x, side_width, font_size
+
+
 def build_names(rows: List[List[str]]) -> DataFrame:
     """
     連名のリスト（[姓, 名, (敬称)] のリスト）から、姓・名ともに空の行を除いたDataFrameを作る
@@ -210,16 +251,17 @@ def build_names(rows: List[List[str]]) -> DataFrame:
     return DataFrame(data=cleaned).reset_index(drop=True)
 
 
-def draw_send_name(pdf: canvas.Canvas, df_send_name: DataFrame):
+def draw_send_name(pdf: canvas.Canvas, df_send_name: DataFrame,
+                   address_line_count: int = 1):
     """
     宛先の氏名（連名にも対応）
+    address_line_count: 宛先住所の行数（氏名を住所と送り元住所の真ん中に置くために使う）
     """
     if len(df_send_name) == 0:
         return
 
-    base_x, side_width, font_size = name_columns_layout(
-        len(df_send_name), SEND_NAME_BASE_X,
-        side_width=0.8 * cm, font_size=20)
+    base_x, side_width, font_size = send_name_layout(
+        len(df_send_name), address_line_count)
 
     pdf.setFont('IPAexm', font_size)
 
@@ -338,10 +380,10 @@ def draw_send_address(pdf: canvas.Canvas, address: List):
     宛先住所
     """
     # 文字サイズ
-    SEND_ADDRES_1_FONT_SIZE = 14
+    SEND_ADDRES_1_FONT_SIZE = SEND_ADDRESS_FONT_SIZE
 
     for addr_i, addr_word in enumerate(address):
-        addr_x = 8.7 * cm - 0.6 * cm * addr_i
+        addr_x = SEND_ADDRESS_X - SEND_ADDRESS_LINE_PITCH * addr_i
 
         for i, (c, is_separator) in enumerate(to_vertical_chars(addr_word)):
             y = 12 * cm - (0.5 * cm * i)
@@ -360,10 +402,10 @@ def draw_send_address_owner(pdf: canvas.Canvas, address: List, down: float = 0):
     送り元住所
     """
     # 文字サイズ
-    SEND_ADDRES_1_FONT_SIZE = 10.5
+    SEND_ADDRES_1_FONT_SIZE = OWNER_ADDRESS_FONT_SIZE
 
     for addr_i, addr_word in enumerate(address):
-        addr_x = 2.8 * cm - 0.5 * cm * addr_i
+        addr_x = OWNER_ADDRESS_X - OWNER_ADDRESS_LINE_PITCH * addr_i
 
         for i, (c, is_separator) in enumerate(to_vertical_chars(addr_word)):
             y = 8.5 * cm - down - (11 * i)
@@ -481,9 +523,10 @@ def create_pdf(df_send: DataFrame, df_owner: DataFrame, layout: bool,
         if layout:
             draw_image(nenga_pdf.pdf, card_type)
 
+        send_address = edit_address(address_parts(row))
         nenga_pdf.draw_zipcode(get_value(row, '郵便番号(自宅欄)'))
-        draw_send_address(nenga_pdf.pdf, edit_address(address_parts(row)))
-        draw_send_name(nenga_pdf.pdf, build_send_names(row))
+        draw_send_address(nenga_pdf.pdf, send_address)
+        draw_send_name(nenga_pdf.pdf, build_send_names(row), len(send_address))
 
         # 送り元
         drow_owner_info(nenga_pdf.pdf, owner_info, card_type)

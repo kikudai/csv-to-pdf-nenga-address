@@ -122,24 +122,65 @@ class TestEditNames:
 
 
 class TestNameColumnsLayout:
-    """連名のレイアウト"""
+    """送り元の連名のレイアウト"""
 
-    @pytest.mark.parametrize('count', [1, 2, 3, 4, 5])
+    @pytest.mark.parametrize('count', [1, 2, 3])
     def test_表にある人数はそのまま(self, count):
         base_x, side_width, font_size = target.name_columns_layout(
-            count, target.SEND_NAME_BASE_X, 0.8 * cm, 20)
-        assert base_x == target.SEND_NAME_BASE_X[count]
-        assert side_width == 0.8 * cm
-        assert font_size == 20
+            count, target.OWNER_NAME_BASE_X, 0.4 * cm, 9.5)
+        assert base_x == target.OWNER_NAME_BASE_X[count]
+        assert side_width == 0.4 * cm
+        assert font_size == 9.5
 
-    @pytest.mark.parametrize('count', [6, 7, 10])
+    @pytest.mark.parametrize('count', [4, 5])
     def test_表より多い人数は最大人数の幅に収める(self, count):
         base_x, side_width, font_size = target.name_columns_layout(
-            count, target.SEND_NAME_BASE_X, 0.8 * cm, 20)
-        assert base_x == target.SEND_NAME_BASE_X[5]
-        # 一番左の列の位置が5人のときと同じ
-        assert side_width * (count - 1) == pytest.approx(0.8 * cm * 4)
-        assert font_size < 20
+            count, target.OWNER_NAME_BASE_X, 0.4 * cm, 9.5)
+        assert base_x == target.OWNER_NAME_BASE_X[3]
+        assert side_width * (count - 1) == pytest.approx(0.4 * cm * 2)
+        assert font_size < 9.5
+
+
+class TestSendNameLayout:
+    """宛先氏名のレイアウト（宛先住所と送り元住所の真ん中に置く）"""
+
+    @staticmethod
+    def bounds(address_line_count):
+        # 送り元住所の一番右の列の右端、宛先住所の一番左の列の左端
+        left = target.OWNER_ADDRESS_X + target.OWNER_ADDRESS_FONT_SIZE
+        right = target.SEND_ADDRESS_X - target.SEND_ADDRESS_LINE_PITCH * (
+            address_line_count - 1)
+        return left, right
+
+    @pytest.mark.parametrize('address_line_count', [1, 2, 3, 4])
+    @pytest.mark.parametrize('count', [1, 2, 3, 4, 5, 6, 7])
+    def test_氏名の列全体が住所の真ん中にくる(self, count, address_line_count):
+        base_x, side_width, font_size = target.send_name_layout(
+            count, address_line_count)
+        block_left = base_x - side_width * (count - 1)
+        block_right = base_x + font_size
+        left, right = self.bounds(address_line_count)
+
+        assert (block_left + block_right) / 2 == pytest.approx((left + right) / 2)
+        # 住所と重ならない
+        assert block_left - left >= target.SEND_NAME_MIN_GAP - 1e-6
+        assert right - block_right >= target.SEND_NAME_MIN_GAP - 1e-6
+
+    @pytest.mark.parametrize('count', [1, 2, 3, 4, 5])
+    def test_住所が2行で5人までは文字を縮めない(self, count):
+        _, side_width, font_size = target.send_name_layout(count, 2)
+        assert side_width == target.SEND_NAME_SIDE_WIDTH
+        assert font_size == target.SEND_NAME_FONT_SIZE
+
+    @pytest.mark.parametrize('count', [6, 7])
+    def test_6人以上は文字を縮める(self, count):
+        _, _, font_size = target.send_name_layout(count, 2)
+        assert font_size < target.SEND_NAME_FONT_SIZE
+
+    def test_住所の行が増えると氏名が左に寄る(self):
+        x2, _, _ = target.send_name_layout(2, 2)
+        x3, _, _ = target.send_name_layout(2, 3)
+        assert x3 < x2
 
 
 class TestReadAddressCsv:
