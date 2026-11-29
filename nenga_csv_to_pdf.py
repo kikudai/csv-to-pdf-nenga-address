@@ -1,4 +1,5 @@
 import argparse
+import io
 import os
 import sys
 from dataclasses import dataclass
@@ -7,6 +8,9 @@ from typing import Dict, List, Tuple
 import pandas as pd
 from pandas import DataFrame
 from PIL import Image
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import (ArrayObject, DecodedStreamObject, DictionaryObject,
+                           FloatObject, NameObject, NumberObject)
 from reportlab.lib.units import cm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.pdfmetrics import getFont
@@ -66,6 +70,24 @@ ADDRESS_LIST_CSV = 'address_list.csv'
 OWNER_INFO_CSV = 'owner_info.csv'
 OUTPUT_PDF = 'address.pdf'
 
+# レイアウト画像の出し方
+# screen: 画面では見えて、印刷はされない（印刷しない注釈として載せる）
+# print : 画面でも印刷でも見える（試し印刷で位置を確かめるとき）
+# none  : 出さない
+LAYOUT_SCREEN = 'screen'
+LAYOUT_PRINT = 'print'
+LAYOUT_NONE = 'none'
+LAYOUT_MODES = (LAYOUT_SCREEN, LAYOUT_PRINT, LAYOUT_NONE)
+
+# はがきの大きさ
+PAGE_SIZE = (10 * cm, 14.8 * cm)
+# レイアウト画像の白い部分を透明にする範囲（RGBそれぞれの下限・上限）
+# 注釈は文字の上に重なるので、白い部分で文字を隠さないようにする
+LAYOUT_WHITE_MASK = [245, 255, 245, 255, 245, 255]
+# 注釈のフラグ。Print（4）を立てないことで印刷されなくなる。
+# Locked（128）で画面上で動かしたり消したりできないようにする
+ANNOT_FLAG_LOCKED = 128
+
 # CSVに必須の列
 REQUIRED_COLUMNS = [
     '氏名(姓)', '氏名(名)', '郵便番号(自宅欄)',
@@ -116,7 +138,7 @@ def new_pdf(fname=OUTPUT_PDF):
     pdfmetrics.registerFont(TTFont('IPAexm', IPA_EX_M_TTF))
     pdfmetrics.registerFont(TTFont('IPAexg', IPA_EX_G_TTF))
     pdf = canvas.Canvas(fname)
-    pdf.setPageSize((10 * cm, 14.8 * cm))
+    pdf.setPageSize(PAGE_SIZE)
     return pdf
 
 
@@ -165,7 +187,49 @@ def draw_image(pdf: canvas.Canvas, card: CardType = CARD_TYPES[DEFAULT_CARD]):
     pdfの背景画像設置
     """
     image = Image.open(card.layout_image)
-    pdf.drawInlineImage(image, 2, 0, width=10 * cm, height=14.8 * cm)
+    pdf.drawInlineImage(image, 2, 0, width=PAGE_SIZE[0], height=PAGE_SIZE[1])
+
+
+def layout_only_pdf(card: CardType) -> bytes:
+    """レイアウト画像だけを載せた1ページのPDF（白い部分は透明）を作る"""
+    buf = io.BytesIO()
+    pdf = canvas.Canvas(buf, pagesize=PAGE_SIZE)
+    pdf.drawImage(card.layout_image, 2, 0, width=PAGE_SIZE[0],
+                  height=PAGE_SIZE[1], mask=LAYOUT_WHITE_MASK)
+    pdf.showPage()
+    pdf.save()
+    return buf.getvalue()
+
+
+def add_screen_only_layout(pdf_data: bytes, card: CardType) -> PdfWriter:
+    """
+    各ページに、画面では見えて印刷はされない注釈としてレイアウト画像を載せる
+    """
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf_data)))
+    layout_page = PdfReader(io.BytesIO(layout_only_pdf(card))).pages[0]
+    width, height = (FloatObject(v) for v in PAGE_SIZE)
+
+    # 注釈の見た目（Form XObject）。全ページで1つを共有する
+    form = DecodedStreamObject()
+    form.set_data(layout_page.get_contents().get_data())
+    form.update({
+        NameObject("/Type"): NameObject("/XObject"),
+        NameObject("/Subtype"): NameObject("/Form"),
+        NameObject("/BBox"): ArrayObject([FloatObject(0), FloatObject(0), width, height]),
+        NameObject("/Resources"): layout_page["/Resources"].get_object().clone(writer),
+    })
+    # Form XObject はストリームなので間接オブジェクトとして登録する
+    form_ref = writer._add_object(form)
+
+    for page in writer.pages:
+        writer.add_annotation(page, DictionaryObject({
+            NameObject("/Type"): NameObject("/Annot"),
+            NameObject("/Subtype"): NameObject("/Stamp"),
+            NameObject("/Rect"): ArrayObject([FloatObject(0), FloatObject(0), width, height]),
+            NameObject("/F"): NumberObject(ANNOT_FLAG_LOCKED),
+            NameObject("/AP"): DictionaryObject({NameObject("/N"): form_ref}),
+        }))
+    return writer
 
 
 def draw_zipcode_owner(pdf: canvas.Canvas, zipcode,
@@ -511,9 +575,16 @@ def build_owner_names(row) -> DataFrame:
     return build_names(rows)
 
 
-def create_pdf(df_send: DataFrame, df_owner: DataFrame, layout: bool,
-               fname: str = OUTPUT_PDF, card: str = DEFAULT_CARD):
-    """宛名PDFを作成する（card: はがきの種類。CARD_TYPES のキー）"""
+def create_pdf(df_send: DataFrame, df_owner: DataFrame,
+               layout: str = LAYOUT_SCREEN, fname: str = OUTPUT_PDF,
+               card: str = DEFAULT_CARD):
+    """
+    宛名PDFを作成する
+    layout: レイアウト画像の出し方（LAYOUT_MODES のいずれか）
+    card: はがきの種類（CARD_TYPES のキー）
+    """
+    if layout not in LAYOUT_MODES:
+        raise ValueError(f"layout は {', '.join(LAYOUT_MODES)} のいずれかです: {layout}")
     card_type = CARD_TYPES[card]
     if len(df_owner) == 0:
         raise ValueError(f"{OWNER_INFO_CSV} に送り元の行がありません")
@@ -525,11 +596,12 @@ def create_pdf(df_send: DataFrame, df_owner: DataFrame, layout: bool,
         "names": build_owner_names(owner_row),
     }
 
-    nenga_pdf = NengaPdf(new_pdf(fname))
+    buf = io.BytesIO()
+    nenga_pdf = NengaPdf(new_pdf(buf))
 
     for _, row in df_send.iterrows():
         # はがきのレイアウト出力
-        if layout:
+        if layout == LAYOUT_PRINT:
             draw_image(nenga_pdf.pdf, card_type)
 
         send_address = edit_address(address_parts(row))
@@ -543,15 +615,29 @@ def create_pdf(df_send: DataFrame, df_owner: DataFrame, layout: bool,
         # 改ページ
         nenga_pdf.pdf.showPage()
 
-    # PDF保存
     nenga_pdf.pdf.save()
+
+    # PDF保存
+    if layout == LAYOUT_SCREEN:
+        with open(fname, 'wb') as f:
+            add_screen_only_layout(buf.getvalue(), card_type).write(f)
+    else:
+        with open(fname, 'wb') as f:
+            f.write(buf.getvalue())
 
 
 def main(argv=None) -> int:
     # コマンドライン引数
     parser = argparse.ArgumentParser()
-    parser.add_argument("--layout", help="はがきのレイアウト付きで出力する（確認用）",
-                        action="store_true")
+    # 省略時は、画面ではレイアウトが見えて、印刷では文字だけが出る
+    layout_group = parser.add_mutually_exclusive_group()
+    layout_group.add_argument(
+        "--layout", dest="layout", action="store_const", const=LAYOUT_PRINT,
+        default=LAYOUT_SCREEN,
+        help="レイアウトも印刷する（普通紙に試し印刷して位置を確かめるとき）")
+    layout_group.add_argument(
+        "--no-layout", dest="layout", action="store_const", const=LAYOUT_NONE,
+        help="レイアウトを画面にも出さない")
     parser.add_argument(
         "--card", choices=list(CARD_TYPES), default=DEFAULT_CARD,
         help="はがきの種類（" + "、".join(

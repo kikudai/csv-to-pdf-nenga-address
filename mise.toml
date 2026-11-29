@@ -29,22 +29,22 @@ for src in sorted(pathlib.Path("sample_csv").glob("*.csv")):
 '''
 
 [tasks.pdf]
-description = "年賀はがき用の宛名PDFを作成する（はがき印刷用・レイアウト画像なし）"
+description = "年賀はがき用の宛名PDFを作成する（画面ではレイアウトが見え、印刷では文字だけが出る）"
 depends = ["install"]
 run = "python nenga_csv_to_pdf.py"
 
 [tasks."pdf:layout"]
-description = "年賀はがき用の宛名PDFを作成する（確認用・レイアウト画像付き）"
+description = "年賀はがき用の宛名PDFを作成する（レイアウトも印刷する。普通紙での試し印刷用）"
 depends = ["install"]
 run = "python nenga_csv_to_pdf.py --layout"
 
 [tasks."pdf:normal"]
-description = "通常はがき用の宛名PDFを作成する（はがき印刷用・レイアウト画像なし）"
+description = "通常はがき用の宛名PDFを作成する（画面ではレイアウトが見え、印刷では文字だけが出る）"
 depends = ["install"]
 run = "python nenga_csv_to_pdf.py --card normal"
 
 [tasks."pdf:normal:layout"]
-description = "通常はがき用の宛名PDFを作成する（確認用・レイアウト画像付き）"
+description = "通常はがき用の宛名PDFを作成する（レイアウトも印刷する。普通紙での試し印刷用）"
 depends = ["install"]
 run = "python nenga_csv_to_pdf.py --card normal --layout"
 

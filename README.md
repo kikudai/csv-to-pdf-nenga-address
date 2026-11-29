@@ -10,16 +10,14 @@ csvファイル（はがきデザインキット）から、年賀状宛名をpd
 
 ## サンプルコマンド
 ```
-# 年賀状レイアウト付きでpdf出力（pdfでレイアウト確認をしたいとき）
-mise run pdf:layout
-
-# 年賀状レイアウトなしでpdf出力（はがき宛名面印刷をするとき）
+# 年賀はがき用のpdf出力（画面ではレイアウトが見え、印刷すると文字だけが出る）
 mise run pdf
 
-# 通常はがき（2026年発行）に印刷するとき
-mise run pdf:normal:layout   # レイアウト付き（確認用）
-mise run pdf:normal          # レイアウトなし（印刷用）
+# 通常はがき（2026年発行）用のpdf出力
+mise run pdf:normal
 ```
+作成したpdfは、開くとはがきのレイアウト（郵便番号枠など）が重なって見えるので位置を確かめられ、
+そのまま印刷すればレイアウトは出ずに文字だけが印字されます。
 ## サンプル
 ![sample_nenga](https://github.com/kikudai/csv-to-pdf-nenga-address/blob/main/sample_nenga.png)
 
@@ -94,18 +92,30 @@ owner_info.csv はサンプルcsvを参考に自身の住所・氏名の csv を
 mise run sample
 
 # コマンド実行後、address.pdf が作成される
-mise run pdf:layout  # レイアウト付き（確認用）
-mise run pdf         # レイアウトなし（はがき印刷用）
+mise run pdf                # 年賀はがき用
+mise run pdf:normal         # 通常はがき（2026年発行）用
 
-# 通常はがき（2026年発行）に印刷するとき
-mise run pdf:normal:layout  # レイアウト付き（確認用）
-mise run pdf:normal         # レイアウトなし（はがき印刷用）
+# レイアウトも印刷したいとき（普通紙に試し印刷して、はがきと重ねて位置を確かめる）
+mise run pdf:layout
+mise run pdf:normal:layout
 
 # タスク一覧
 mise tasks
 ```
 
-mise をシェルで有効にしていれば、`python nenga_csv_to_pdf.py --layout` のように直接実行することもできます。
+mise をシェルで有効にしていれば、`python nenga_csv_to_pdf.py --card normal` のように直接実行することもできます。
+
+### レイアウトの出し方
+| オプション | 画面で見たとき | 印刷したとき | mise のタスク |
+|---|---|---|---|
+| （省略時） | レイアウトが見える | 文字だけ | `pdf` / `pdf:normal` |
+| `--layout` | レイアウトが見える | レイアウトも印刷される | `pdf:layout` / `pdf:normal:layout` |
+| `--no-layout` | 文字だけ | 文字だけ | — |
+
+省略時は、レイアウト画像を「印刷しない注釈」としてpdfに載せています。
+Adobe Acrobat Reader・Chrome や Edge のpdf表示・Firefox・macOS のプレビューなど、一般的なビューアではそのまま印刷すれば文字だけが出ます。
+印刷画面に「注釈を印刷する」「注釈とフォーム」などの設定があるビューアで、注釈も印刷する設定にするとレイアウトが印刷されることがあります。
+その場合は「文書のみ」などに切り替えるか、`--no-layout` で作成してください。
 
 ### はがきの種類
 `--card` オプションで、はがきの種類に合わせて差出人（郵便番号・住所・氏名）の位置を切り替えます（宛先の位置はどちらも同じです）。
@@ -125,6 +135,7 @@ mise run test    # 開発用ライブラリ（pytest）のインストールと�
 
 ## 注意事項
 * csvファイル（年賀状住所、送り元情報）の文字コードは UTF-8 または Shift_JIS（はがきデザインキットから書き出したままでOK）
+* はじめて使うはがきの種類やプリンタでは、はがきに印刷する前に普通紙へ試し印刷して位置を確かめる
 * pdf を Adobe acrobat reader DC などで開きっぱなしのとき、コマンド実行するとエラーになるので閉じて実行する
 * 宛先の連名は本人を含めて7名（連名6）まで、送り元の連名は3名（連名2）まで出力する。宛先が6名以上のときは文字を小さくして収める
 

@@ -6,7 +6,24 @@ import pandas as pd
 import pytest
 from reportlab.lib.units import cm
 
+from pypdf import PdfReader
+
 import nenga_csv_to_pdf as target
+
+
+def layout_annotations(path):
+    """各ページのレイアウト用注釈（Stamp）の一覧"""
+    result = []
+    for page in PdfReader(path).pages:
+        annots = [a.get_object() for a in page.get('/Annots', [])]
+        result.append([a for a in annots if a['/Subtype'] == '/Stamp'])
+    return result
+
+
+def has_inline_image(path) -> bool:
+    """ページの本文にレイアウト画像（インライン画像）が描かれているか"""
+    return any(b'BI' in page.get_contents().get_data().split()
+               for page in PdfReader(path).pages)
 
 
 def count_pdf_pages(path) -> int:
@@ -256,7 +273,7 @@ class TestBuildOwnerNames:
 class TestCreatePdf:
     """PDF作成"""
 
-    @pytest.mark.parametrize('layout', [True, False])
+    @pytest.mark.parametrize('layout', target.LAYOUT_MODES)
     def test_サンプルCSVから宛先の数だけページを作る(
             self, tmp_path, sample_address_csv, sample_owner_csv, layout):
         out = tmp_path / 'address.pdf'
@@ -279,14 +296,63 @@ class TestCreatePdf:
 
         out = tmp_path / 'address.pdf'
         target.create_pdf(df_send, target.read_address_csv(sample_owner_csv),
-                          layout=False, fname=str(out))
+                          layout=target.LAYOUT_NONE, fname=str(out))
         assert count_pdf_pages(out) == 1
+
+    def test_既定ではレイアウトを印刷しない注釈として載せる(
+            self, tmp_path, sample_address_csv, sample_owner_csv):
+        out = tmp_path / 'address.pdf'
+        target.create_pdf(
+            target.read_address_csv(sample_address_csv),
+            target.read_address_csv(sample_owner_csv), fname=str(out))
+
+        pages = layout_annotations(out)
+        assert len(pages) == 7
+        assert all(len(annots) == 1 for annots in pages)
+        for (annot,) in pages:
+            # Print フラグ（4）が無ければ印刷されない
+            assert int(annot['/F']) & 4 == 0
+            form = annot['/AP']['/N'].get_object()
+            assert form['/Subtype'] == '/Form'
+            assert '/XObject' in form['/Resources']
+        # 見た目は全ページで1つを共有する（ファイルが大きくならない）
+        assert len({annots[0]['/AP'].raw_get('/N').idnum for annots in pages}) == 1
+        # 本文にはレイアウト画像を描かない
+        assert not has_inline_image(out)
+
+    def test_印刷用はレイアウトを本文に描き注釈は付けない(
+            self, tmp_path, sample_address_csv, sample_owner_csv):
+        out = tmp_path / 'address.pdf'
+        target.create_pdf(
+            target.read_address_csv(sample_address_csv),
+            target.read_address_csv(sample_owner_csv),
+            layout=target.LAYOUT_PRINT, fname=str(out))
+        assert has_inline_image(out)
+        assert all(annots == [] for annots in layout_annotations(out))
+
+    def test_レイアウトなしは画像も注釈も無い(
+            self, tmp_path, sample_address_csv, sample_owner_csv):
+        out = tmp_path / 'address.pdf'
+        target.create_pdf(
+            target.read_address_csv(sample_address_csv),
+            target.read_address_csv(sample_owner_csv),
+            layout=target.LAYOUT_NONE, fname=str(out))
+        assert not has_inline_image(out)
+        assert all(annots == [] for annots in layout_annotations(out))
+
+    def test_不正なlayoutはエラー(self, tmp_path, sample_address_csv,
+                               sample_owner_csv):
+        with pytest.raises(ValueError, match='layout'):
+            target.create_pdf(
+                target.read_address_csv(sample_address_csv),
+                target.read_address_csv(sample_owner_csv),
+                layout=True, fname=str(tmp_path / 'address.pdf'))
 
     def test_送り元が0行ならエラー(self, tmp_path, sample_address_csv):
         df_owner = pd.DataFrame(columns=target.REQUIRED_COLUMNS)
         with pytest.raises(ValueError, match='送り元'):
             target.create_pdf(target.read_address_csv(sample_address_csv),
-                              df_owner, layout=False,
+                              df_owner, layout=target.LAYOUT_NONE,
                               fname=str(tmp_path / 'address.pdf'))
 
 
@@ -301,6 +367,28 @@ class TestMain:
 
         assert target.main(['--layout']) == 0
         assert count_pdf_pages(tmp_path / 'address.pdf') == 7
+
+    @pytest.mark.parametrize('args, annotated, inline', [
+        ([], True, False),
+        (['--layout'], False, True),
+        (['--no-layout'], False, False),
+    ])
+    def test_レイアウトの出し方をオプションで切り替える(
+            self, tmp_path, monkeypatch, sample_address_csv, sample_owner_csv,
+            args, annotated, inline):
+        shutil.copy(sample_address_csv, tmp_path)
+        shutil.copy(sample_owner_csv, tmp_path)
+        monkeypatch.chdir(tmp_path)
+
+        assert target.main(args) == 0
+        out = tmp_path / 'address.pdf'
+        assert all(bool(a) == annotated for a in layout_annotations(out))
+        assert has_inline_image(out) == inline
+
+    def test_layoutとno_layoutは同時に指定できない(self):
+        with pytest.raises(SystemExit) as e:
+            target.main(['--layout', '--no-layout'])
+        assert e.value.code == 2
 
     def test_CSVが無いとエラーメッセージを出して終了コード1(
             self, tmp_path, monkeypatch, capsys):
@@ -431,7 +519,7 @@ class TestCardType:
         target.NengaPdf(fake).draw_zipcode('1234567')
         assert fake.strings[0][1] == 13 * cm
 
-    @pytest.mark.parametrize('layout', [True, False])
+    @pytest.mark.parametrize('layout', target.LAYOUT_MODES)
     def test_通常はがきでPDFを作る(
             self, tmp_path, sample_address_csv, sample_owner_csv, layout):
         out = tmp_path / 'address.pdf'
