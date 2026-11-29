@@ -142,6 +142,10 @@ mise run test    # 開発用ライブラリ（pytest）のインストールと�
 * pdf を Adobe acrobat reader DC などで開きっぱなしのとき、コマンド実行するとエラーになるので閉じて実行する
 * 宛先の連名は本人を含めて7名（連名6）まで、送り元の連名は3名（連名2）まで出力する。宛先が6名以上のときは文字を小さくして収める
 
+## 参考
+次のコードをもとに作成しました。
+* [satemochi/saaaaah の write_address.py](https://github.com/satemochi/saaaaah/blob/master/misc/new_year_card/write_address.py)
+
 ## ライセンス
 * このプロジェクトのソースコード・設定ファイル・サンプルcsv・画像（`layout_nenga.png`・`layout_hagaki.png`・`sample_nenga.png`）は [BSD Zero Clause License（0BSD）](LICENSE) です。
   著作権表示も不要で、商用・非商用を問わず自由に使用・改変・再配布できます。
