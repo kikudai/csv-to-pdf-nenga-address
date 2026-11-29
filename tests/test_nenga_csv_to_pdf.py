@@ -144,6 +144,14 @@ class TestNameColumnsLayout:
 class TestReadAddressCsv:
     """CSVの読み込み"""
 
+    def test_ShiftJISのCSVを読み込める(self, tmp_path, sample_address_csv):
+        path = tmp_path / 'address_list.csv'
+        text = open(sample_address_csv, encoding='utf-8-sig').read()
+        path.write_bytes(text.encode('cp932'))
+        df = target.read_address_csv(str(path))
+        assert len(df) == 7
+        assert df.iloc[3]['氏名(名)'] == '熊左衛門'
+
     def test_サンプルCSVを読み込める(self, sample_address_csv):
         df = target.read_address_csv(sample_address_csv)
         assert len(df) == 7
@@ -259,13 +267,25 @@ class TestMain:
         assert target.main([]) == 1
         assert 'address_list.csv' in capsys.readouterr().err
 
-    def test_UTF8以外のCSVはエラーメッセージを出して終了コード1(
-            self, tmp_path, monkeypatch, capsys,
+    def test_ShiftJISのCSVからPDFを作る(
+            self, tmp_path, monkeypatch,
             sample_address_csv, sample_owner_csv):
         for src in (sample_address_csv, sample_owner_csv):
             text = open(src, encoding='utf-8-sig').read()
             dst = tmp_path / src.rsplit('/', 1)[-1]
-            dst.write_bytes(text.encode('shift_jis', errors='replace'))
+            dst.write_bytes(text.encode('cp932'))
+        monkeypatch.chdir(tmp_path)
+
+        assert target.main([]) == 0
+        assert count_pdf_pages(tmp_path / 'address.pdf') == 7
+
+    def test_UTF8でもShiftJISでも読めないCSVはエラーメッセージを出して終了コード1(
+            self, tmp_path, monkeypatch, capsys,
+            sample_address_csv, sample_owner_csv):
+        shutil.copy(sample_owner_csv, tmp_path)
+        # どちらの文字コードでも不正なバイト列を含む
+        (tmp_path / 'address_list.csv').write_bytes(
+            open(sample_address_csv, 'rb').read() + b'\x81\x20\n')
         monkeypatch.chdir(tmp_path)
 
         assert target.main([]) == 1

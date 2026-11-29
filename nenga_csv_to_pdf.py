@@ -370,9 +370,14 @@ def read_address_csv(path: str) -> DataFrame:
     """
     はがきデザインキット形式のCSVを読み込む。
     全列を文字列として読み込み、空欄は空文字にする（郵便番号の先頭の0が消えるのを防ぐ）。
+    文字コードは UTF-8 を優先し、読めないときは Shift_JIS（CP932）で読み込む。
     """
-    df = pd.read_csv(path, dtype=str, keep_default_na=False,
-                     encoding='utf-8-sig')
+    try:
+        df = pd.read_csv(path, dtype=str, keep_default_na=False,
+                         encoding='utf-8-sig')
+    except UnicodeDecodeError:
+        df = pd.read_csv(path, dtype=str, keep_default_na=False,
+                         encoding='cp932')
     missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
     if missing:
         raise ValueError(f"{path} に必要な列がありません: {', '.join(missing)}")
@@ -467,7 +472,7 @@ def main(argv=None) -> int:
               file=sys.stderr)
         return 1
     except UnicodeDecodeError:
-        print("CSVファイルを読み込めません。文字コードを UTF-8 にしてください。",
+        print("CSVファイルを読み込めません。文字コードを UTF-8 または Shift_JIS にしてください。",
               file=sys.stderr)
         return 1
     except ValueError as e:
