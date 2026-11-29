@@ -1,0 +1,43 @@
+[tools]
+python = "3.12"
+uv = "0.10"
+
+[env]
+# プロジェクト用の仮想環境（.venv）を作成して有効にする
+_.python.venv = { path = ".venv", create = true }
+
+[tasks.install]
+description = "ライブラリをインストールする"
+run = "uv pip install -r requirements.txt"
+
+[tasks."install:dev"]
+description = "開発用ライブラリ（pytest）をインストールする"
+run = "uv pip install -r requirements-dev.txt"
+
+[tasks.sample]
+description = "サンプルCSVをコピーする（同名のファイルがあれば上書きしない）"
+run = '''
+for f in sample_csv/*.csv; do
+  name=$(basename "$f")
+  if [ -e "$name" ]; then
+    echo "スキップ（既にあります）: $name"
+  else
+    cp "$f" "$name" && echo "コピーしました: $name"
+  fi
+done
+'''
+
+[tasks.pdf]
+description = "宛名PDFを作成する（はがき印刷用・レイアウト画像なし）"
+depends = ["install"]
+run = "python nenga_csv_to_pdf.py"
+
+[tasks."pdf:layout"]
+description = "宛名PDFを作成する（確認用・レイアウト画像付き）"
+depends = ["install"]
+run = "python nenga_csv_to_pdf.py --layout"
+
+[tasks.test]
+description = "テストを実行する"
+depends = ["install:dev"]
+run = "python -m pytest"

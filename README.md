@@ -34,6 +34,21 @@ cd csv-to-pdf-nenga-address
 pip install -r requirements.txt
 ```
 
+### mise で実行する場合
+[mise](https://mise.jdx.dev/) を使うと、Python・uv・仮想環境（.venv）の準備からPDF作成までをタスクで実行できます。
+ライブラリは PDF 作成・テストの前に自動でインストールされます。
+```
+mise trust       # 初回のみ（mise.toml を信頼する）
+mise install     # 初回のみ（Python と uv を入れる）
+
+mise run sample      # サンプルcsvをコピー（同名ファイルがあれば上書きしない）
+mise run pdf:layout  # レイアウト付きでpdf出力（確認用）
+mise run pdf         # レイアウトなしでpdf出力（はがき印刷用）
+mise run test        # テスト実行
+
+mise tasks       # タスク一覧
+```
+
 ### コマンド実行
 owner_info.csv、address_list を nenga_csv_to_pdf.py と同じディレクトリ配下においてコマンド実行する。
 address_list.csv は、はがきデザインキットから書き出したcsvファイルのことです。
