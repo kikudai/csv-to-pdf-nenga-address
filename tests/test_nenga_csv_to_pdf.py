@@ -347,6 +347,42 @@ class FakeCanvas:
         self.strings.append((x, y, text))
 
 
+class TestDrawSendAddress:
+    """宛先住所の配置"""
+
+    @pytest.fixture(autouse=True)
+    def register_fonts(self, tmp_path):
+        target.new_pdf(str(tmp_path / 'dummy.pdf'))
+
+    @staticmethod
+    def first_y_per_line(fake):
+        """行（x座標）ごとの書き始めのy座標"""
+        first = {}
+        for x, y, _ in fake.strings:
+            first.setdefault(round(x, 3), y)
+        return list(first.values())
+
+    def test_1行目は上部マージンをとった位置から書き始める(self):
+        fake = FakeCanvas()
+        target.draw_send_address(fake, ['東京都千代田区'])
+        assert fake.strings[0][1] == target.SEND_ADDRESS_TOP_Y
+        # 郵便番号（ベースライン 13cm）より十分下
+        assert target.SEND_ADDRESS_TOP_Y <= 11.5 * cm
+
+    def test_2行目以降は字下げして書き始める(self):
+        fake = FakeCanvas()
+        target.draw_send_address(fake, ['東京都千代田区', 'なんとか町', 'マンション'])
+        indent = target.SEND_ADDRESS_CHAR_PITCH * target.SEND_ADDRESS_INDENT_CHARS
+        assert self.first_y_per_line(fake) == pytest.approx([
+            target.SEND_ADDRESS_TOP_Y,
+            target.SEND_ADDRESS_TOP_Y - indent,
+            target.SEND_ADDRESS_TOP_Y - indent,
+        ])
+
+    def test_字下げは2文字分(self):
+        assert target.SEND_ADDRESS_INDENT_CHARS == 2
+
+
 class TestCardType:
     """はがきの種類"""
 

@@ -86,6 +86,11 @@ DIGITS = '0123456789０１２３４５６７８９〇一二三四五六七八九
 SEND_ADDRESS_X = 8.7 * cm
 SEND_ADDRESS_LINE_PITCH = 0.6 * cm
 SEND_ADDRESS_FONT_SIZE = 14
+# 宛先住所の1行目の1文字目のベースライン（下端からの高さ）と、文字の送り
+SEND_ADDRESS_TOP_Y = 11.5 * cm
+SEND_ADDRESS_CHAR_PITCH = 0.5 * cm
+# 宛先住所の2行目以降の字下げ（文字数）
+SEND_ADDRESS_INDENT_CHARS = 2
 # 送り元住所（1行目の列のx座標、行の間隔、文字サイズ）
 OWNER_ADDRESS_X = 2.8 * cm
 OWNER_ADDRESS_LINE_PITCH = 0.5 * cm
@@ -384,9 +389,13 @@ def draw_send_address(pdf: canvas.Canvas, address: List):
 
     for addr_i, addr_word in enumerate(address):
         addr_x = SEND_ADDRESS_X - SEND_ADDRESS_LINE_PITCH * addr_i
+        # 2行目以降は字下げして書き始める
+        top_y = SEND_ADDRESS_TOP_Y
+        if addr_i > 0:
+            top_y -= SEND_ADDRESS_CHAR_PITCH * SEND_ADDRESS_INDENT_CHARS
 
         for i, (c, is_separator) in enumerate(to_vertical_chars(addr_word)):
-            y = 12 * cm - (0.5 * cm * i)
+            y = top_y - SEND_ADDRESS_CHAR_PITCH * i
 
             # 住所の番地前後のハイフンの文字サイズ変更
             if is_separator:
