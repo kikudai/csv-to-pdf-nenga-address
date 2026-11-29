@@ -15,6 +15,10 @@ mise run pdf:layout
 
 # 年賀状レイアウトなしでpdf出力（はがき宛名面印刷をするとき）
 mise run pdf
+
+# 通常はがき（2026年発行）に印刷するとき
+mise run pdf:normal:layout   # レイアウト付き（確認用）
+mise run pdf:normal          # レイアウトなし（印刷用）
 ```
 ## サンプル
 ![sample_nenga](https://github.com/kikudai/csv-to-pdf-nenga-address/blob/main/sample_nenga.png)
@@ -78,7 +82,7 @@ python --version # Python 3.12.x と表示されればOK
 
 * Python 3.12 以上で動作します。別のバージョンを使う場合は `mise.toml` の `python = "3.12"` を変更してください（例：`"3.15"`）
 * ライブラリは、PDF作成・テストの前に仮想環境（.venv）へ自動でインストールされます。手動で入れる場合は `mise run install`
-* レイアウト確認用の背景画像 `layout_nenga.png` は `python scripts/make_layout_image.py` で作り直せます
+* レイアウト確認用の背景画像 `layout_nenga.png`・`layout_hagaki.png` は `python scripts/make_layout_image.py` で作り直せます
 * VS Code の Dev Containers を使う場合は `.devcontainer/` の設定（Python 3.15 / Debian 13 trixie）でも環境を作れます
 
 ## コマンド実行
@@ -93,11 +97,26 @@ mise run sample
 mise run pdf:layout  # レイアウト付き（確認用）
 mise run pdf         # レイアウトなし（はがき印刷用）
 
+# 通常はがき（2026年発行）に印刷するとき
+mise run pdf:normal:layout  # レイアウト付き（確認用）
+mise run pdf:normal         # レイアウトなし（はがき印刷用）
+
 # タスク一覧
 mise tasks
 ```
 
 mise をシェルで有効にしていれば、`python nenga_csv_to_pdf.py --layout` のように直接実行することもできます。
+
+### はがきの種類
+`--card` オプションで、はがきの種類に合わせて差出人（郵便番号・住所・氏名）の位置を切り替えます（宛先の位置はどちらも同じです）。
+通常はがきでは、差出人郵便番号枠が下にある分、差出人の住所・氏名も同じだけ下げています。
+
+| `--card` | はがき | 差出人郵便番号枠 | mise のタスク |
+|---|---|---|---|
+| `nenga`（省略時） | 年賀はがき | 下端から約20mm | `pdf` / `pdf:layout` |
+| `normal` | 通常はがき（2026年発行。料額印面が左上） | 下端から約5mm | `pdf:normal` / `pdf:normal:layout` |
+
+通常はがきを年賀状として出す場合は、料額印面の下に「年賀」と赤字で書き添えてください。
 
 ## テスト
 ```
@@ -110,7 +129,7 @@ mise run test    # 開発用ライブラリ（pytest）のインストールと�
 * 宛先の連名は本人を含めて7名（連名6）まで、送り元の連名は3名（連名2）まで出力する。宛先が6名以上のときは文字を小さくして収める
 
 ## ライセンス
-* このプロジェクトのソースコード・設定ファイル・サンプルcsv・画像（`layout_nenga.png`・`sample_nenga.png`）は [BSD Zero Clause License（0BSD）](LICENSE) です。
+* このプロジェクトのソースコード・設定ファイル・サンプルcsv・画像（`layout_nenga.png`・`layout_hagaki.png`・`sample_nenga.png`）は [BSD Zero Clause License（0BSD）](LICENSE) です。
   著作権表示も不要で、商用・非商用を問わず自由に使用・改変・再配布できます。
 * 次のファイルは 0BSD の対象外です。権利者の条件に従ってください。
   * `fonts/IPAexfont/`：IPAexフォント 004.01（[IPAフォントライセンスv1.0](fonts/IPAexfont/IPA_Font_License_Agreement_v1.0.txt)）

@@ -1,3 +1,4 @@
+import os
 import re
 import shutil
 
@@ -290,3 +291,89 @@ class TestMain:
 
         assert target.main([]) == 1
         assert 'UTF-8' in capsys.readouterr().err
+
+
+class FakeCanvas:
+    """drawString の呼び出しを記録するだけのCanvas"""
+
+    def __init__(self):
+        self.strings = []
+
+    def setFont(self, *args):
+        pass
+
+    def drawString(self, x, y, text):
+        self.strings.append((x, y, text))
+
+
+class TestCardType:
+    """はがきの種類"""
+
+    @pytest.fixture(autouse=True)
+    def register_fonts(self, tmp_path):
+        # フォント登録のため一度Canvasを作る
+        target.new_pdf(str(tmp_path / 'dummy.pdf'))
+
+    def test_レイアウト画像がすべて存在する(self):
+        for card in target.CARD_TYPES.values():
+            assert os.path.isfile(card.layout_image)
+
+    def test_既定は年賀はがき(self):
+        assert target.DEFAULT_CARD == 'nenga'
+
+    def test_通常はがきは差出人郵便番号が下にずれる(self):
+        nenga, normal = FakeCanvas(), FakeCanvas()
+        target.draw_zipcode_owner(nenga, '1234567', target.CARD_TYPES['nenga'])
+        target.draw_zipcode_owner(normal, '1234567', target.CARD_TYPES['normal'])
+
+        assert [s[2] for s in normal.strings] == list('1234567')
+        for (nx, ny, _), (mx, my, _) in zip(nenga.strings, normal.strings):
+            # 約14.4mm下（PDFの座標は下が0）、約0.75mm右
+            assert ny - my == pytest.approx(1.44 * cm)
+            assert mx - nx == pytest.approx(0.075 * cm)
+
+    def test_通常はがきは差出人の住所と氏名も下にずれる(self):
+        owner_info = {
+            "zipcode": '1234567',
+            "address": target.edit_address(['東京都', '千代田区', '1-1']),
+            "names": target.build_names([['日本', '太郎'], ['', '花子']]),
+        }
+        nenga, normal = FakeCanvas(), FakeCanvas()
+        target.drow_owner_info(nenga, owner_info, target.CARD_TYPES['nenga'])
+        target.drow_owner_info(normal, owner_info, target.CARD_TYPES['normal'])
+
+        assert len(nenga.strings) == len(normal.strings)
+        for (nx, ny, nt), (mx, my, mt) in zip(nenga.strings, normal.strings):
+            assert nt == mt
+            # 郵便番号・住所・氏名すべてが同じだけ下にずれる（郵便番号との間隔が年賀はがきと同じ）
+            assert ny - my == pytest.approx(1.44 * cm)
+
+    def test_宛先の郵便番号の位置ははがきの種類で変わらない(self):
+        # 宛先の郵便番号は NengaPdf.draw_zipcode で描き、はがきの種類に依存しない
+        fake = FakeCanvas()
+        target.NengaPdf(fake).draw_zipcode('1234567')
+        assert fake.strings[0][1] == 13 * cm
+
+    @pytest.mark.parametrize('layout', [True, False])
+    def test_通常はがきでPDFを作る(
+            self, tmp_path, sample_address_csv, sample_owner_csv, layout):
+        out = tmp_path / 'address.pdf'
+        target.create_pdf(
+            target.read_address_csv(sample_address_csv),
+            target.read_address_csv(sample_owner_csv),
+            layout=layout, fname=str(out), card='normal')
+        assert count_pdf_pages(out) == 7
+
+    def test_コマンドで通常はがきを指定できる(
+            self, tmp_path, monkeypatch, sample_address_csv, sample_owner_csv):
+        shutil.copy(sample_address_csv, tmp_path)
+        shutil.copy(sample_owner_csv, tmp_path)
+        monkeypatch.chdir(tmp_path)
+
+        assert target.main(['--card', 'normal', '--layout']) == 0
+        assert count_pdf_pages(tmp_path / 'address.pdf') == 7
+
+    def test_存在しない種類はエラー(self):
+        with pytest.raises(SystemExit) as e:
+            target.main(['--card', 'unknown'])
+        assert e.value.code == 2

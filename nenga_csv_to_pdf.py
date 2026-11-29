@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
 import pandas as pd
@@ -20,8 +21,45 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # IPAexフォント
 IPA_EX_M_TTF = os.path.join(BASE_DIR, "fonts", "IPAexfont", "ipaexm.ttf")
 IPA_EX_G_TTF = os.path.join(BASE_DIR, "fonts", "IPAexfont", "ipaexg.ttf")
-# 年賀状レイアウト画像
-LAYOUT_IMAGE = os.path.join(BASE_DIR, "layout_nenga.png")
+
+
+@dataclass(frozen=True)
+class CardType:
+    """はがきの種類ごとのレイアウトの違い"""
+    # 表示名
+    label: str
+    # レイアウト確認用の背景画像
+    layout_image: str
+    # 差出人郵便番号の位置（年賀はがきからの横方向のずれ、ベースラインの高さ）
+    owner_zip_x_offset: float
+    owner_zip_y: float
+    # 差出人の住所・氏名を年賀はがきの位置から下へずらす量
+    owner_block_down: float = 0
+
+
+# 通常はがきで差出人の住所・氏名を下げる量
+OWNER_BLOCK_DOWN_NORMAL = 1.44 * cm
+
+# はがきの種類
+# 宛先の郵便番号枠は共通。差出人郵便番号枠の位置が異なる
+CARD_TYPES = {
+    'nenga': CardType(
+        label='年賀はがき',
+        layout_image=os.path.join(BASE_DIR, "layout_nenga.png"),
+        owner_zip_x_offset=0,
+        owner_zip_y=2 * cm,
+    ),
+    'normal': CardType(
+        label='通常はがき（2026年発行）',
+        layout_image=os.path.join(BASE_DIR, "layout_hagaki.png"),
+        # 差出人郵便番号枠が年賀はがきより約14.4mm下・約0.75mm右にある
+        owner_zip_x_offset=0.075 * cm,
+        owner_zip_y=0.56 * cm,
+        # 差出人郵便番号枠が下にある分、住所・氏名も下げてバランスをとる
+        owner_block_down=OWNER_BLOCK_DOWN_NORMAL,
+    ),
+}
+DEFAULT_CARD = 'nenga'
 
 # 入出力ファイル
 ADDRESS_LIST_CSV = 'address_list.csv'
@@ -109,15 +147,16 @@ class NengaPdf:
             self.pdf.drawString(x, y, c)
 
 
-def draw_image(pdf: canvas.Canvas):
+def draw_image(pdf: canvas.Canvas, card: CardType = CARD_TYPES[DEFAULT_CARD]):
     """
     pdfの背景画像設置
     """
-    image = Image.open(LAYOUT_IMAGE)
+    image = Image.open(card.layout_image)
     pdf.drawInlineImage(image, 2, 0, width=10 * cm, height=14.8 * cm)
 
 
-def draw_zipcode_owner(pdf: canvas.Canvas, zipcode):
+def draw_zipcode_owner(pdf: canvas.Canvas, zipcode,
+                       card: CardType = CARD_TYPES[DEFAULT_CARD]):
     """
     送り元郵便番号
     """
@@ -142,7 +181,8 @@ def draw_zipcode_owner(pdf: canvas.Canvas, zipcode):
             x = 0.81 * cm + _width_char * i
         else:
             x = 0.66 * cm + _width_char * i
-        y = 2 * cm
+        x += card.owner_zip_x_offset
+        y = card.owner_zip_y
         pdf.drawString(x, y, c)
 
 
@@ -222,7 +262,7 @@ def edit_names(df_name: DataFrame) -> List[str]:
     return owner_names
 
 
-def draw_name_owner(pdf: canvas.Canvas, names: DataFrame):
+def draw_name_owner(pdf: canvas.Canvas, names: DataFrame, down: float = 0):
     """
     送り元氏名（連名にも対応）
     """
@@ -235,7 +275,7 @@ def draw_name_owner(pdf: canvas.Canvas, names: DataFrame):
 
     pdf.setFont('IPAexm', font_size)
 
-    base_y = 5.8 * cm
+    base_y = 5.8 * cm - down
     MARGIN = 0.6 * cm
 
     # 連名ループ
@@ -315,7 +355,7 @@ def draw_send_address(pdf: canvas.Canvas, address: List):
                 pdf.drawString(addr_x, y, c)
 
 
-def draw_send_address_owner(pdf: canvas.Canvas, address: List):
+def draw_send_address_owner(pdf: canvas.Canvas, address: List, down: float = 0):
     """
     送り元住所
     """
@@ -326,7 +366,7 @@ def draw_send_address_owner(pdf: canvas.Canvas, address: List):
         addr_x = 2.8 * cm - 0.5 * cm * addr_i
 
         for i, (c, is_separator) in enumerate(to_vertical_chars(addr_word)):
-            y = 8.5 * cm - (11 * i)
+            y = 8.5 * cm - down - (11 * i)
 
             # 住所の番地前後のハイフンの文字サイズ変更
             if is_separator:
@@ -346,16 +386,17 @@ def chinese_numeral(s: str) -> str:
     return s.translate(convert_table)
 
 
-def drow_owner_info(pdf, owner_info: Dict):
+def drow_owner_info(pdf, owner_info: Dict,
+                    card: CardType = CARD_TYPES[DEFAULT_CARD]):
     """
     送り元情報
     """
     zipcode = owner_info["zipcode"]
-    draw_zipcode_owner(pdf, zipcode)
+    draw_zipcode_owner(pdf, zipcode, card)
     address = owner_info["address"]
-    draw_send_address_owner(pdf, address)
+    draw_send_address_owner(pdf, address, card.owner_block_down)
     names = owner_info["names"]
-    draw_name_owner(pdf, names)
+    draw_name_owner(pdf, names, card.owner_block_down)
 
 
 def get_value(row, column: str) -> str:
@@ -420,8 +461,9 @@ def build_owner_names(row) -> DataFrame:
 
 
 def create_pdf(df_send: DataFrame, df_owner: DataFrame, layout: bool,
-               fname: str = OUTPUT_PDF):
-    """宛名PDFを作成する"""
+               fname: str = OUTPUT_PDF, card: str = DEFAULT_CARD):
+    """宛名PDFを作成する（card: はがきの種類。CARD_TYPES のキー）"""
+    card_type = CARD_TYPES[card]
     if len(df_owner) == 0:
         raise ValueError(f"{OWNER_INFO_CSV} に送り元の行がありません")
 
@@ -435,16 +477,16 @@ def create_pdf(df_send: DataFrame, df_owner: DataFrame, layout: bool,
     nenga_pdf = NengaPdf(new_pdf(fname))
 
     for _, row in df_send.iterrows():
-        # 年賀状レイアウト出力
+        # はがきのレイアウト出力
         if layout:
-            draw_image(nenga_pdf.pdf)
+            draw_image(nenga_pdf.pdf, card_type)
 
         nenga_pdf.draw_zipcode(get_value(row, '郵便番号(自宅欄)'))
         draw_send_address(nenga_pdf.pdf, edit_address(address_parts(row)))
         draw_send_name(nenga_pdf.pdf, build_send_names(row))
 
         # 送り元
-        drow_owner_info(nenga_pdf.pdf, owner_info)
+        drow_owner_info(nenga_pdf.pdf, owner_info, card_type)
 
         # 改ページ
         nenga_pdf.pdf.showPage()
@@ -456,14 +498,19 @@ def create_pdf(df_send: DataFrame, df_owner: DataFrame, layout: bool,
 def main(argv=None) -> int:
     # コマンドライン引数
     parser = argparse.ArgumentParser()
-    parser.add_argument("--layout", help="年賀状レイアウト付きで出力する",
+    parser.add_argument("--layout", help="はがきのレイアウト付きで出力する（確認用）",
                         action="store_true")
+    parser.add_argument(
+        "--card", choices=list(CARD_TYPES), default=DEFAULT_CARD,
+        help="はがきの種類（" + "、".join(
+            f"{k}: {v.label}" for k, v in CARD_TYPES.items())
+        + f"。省略時は {DEFAULT_CARD}）")
     args = parser.parse_args(argv)
 
     try:
         df_send = read_address_csv(ADDRESS_LIST_CSV)
         df_owner = read_address_csv(OWNER_INFO_CSV)
-        create_pdf(df_send, df_owner, args.layout)
+        create_pdf(df_send, df_owner, args.layout, card=args.card)
     except FileNotFoundError as e:
         print(f"ファイルが見つかりません: {e.filename}", file=sys.stderr)
         return 1
